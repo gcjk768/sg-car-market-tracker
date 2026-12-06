@@ -826,7 +826,7 @@ function newCard(vs) {
   const src = c.price_source === "official" ? `<span class="chip good" title="${esc(c.official_url || "")}">Official price</span>` : "";
   const img = c.image || vs.find(x => x.image)?.image;
   const v360 = v360Of(vs, c);
-  return `<article class="car" data-key="${esc(key)}" data-wkey="new:${esc(key)}">
+  return `<article class="car" data-p data-key="${esc(key)}" data-wkey="new:${esc(key)}">
     ${star("new:" + key, `${v.make} ${v.model}`, c.url)}
     ${img ? `<a class="shot" href="${esc(c.url)}" target="_blank" rel="noopener" tabindex="-1"><img src="${esc(img)}" alt="${esc(v.make)} ${esc(v.model)}" loading="lazy" decoding="async" onerror="this.parentNode.remove()"></a>` : ""}
     <div class="top-row"><div><h3><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(v.make)} ${esc(v.model)}</a></h3><div class="sub">${multi ? `${vs.length} variants` : esc(v.variant)}${rank ? ` · ${rank}` : ""}</div></div>
@@ -915,7 +915,7 @@ function usedCard(u) {
   const cut = u.prev_price && u.prev_price > u.price, rise = u.prev_price && u.prev_price < u.price;
   const isNew = u.days_listed != null && u.days_listed <= 2;
   const hist = u.history && u.history.length > 2 ? spark(u.history.map(h => ({v: h.price})), {w: 300, h: 36, stroke: cut ? "var(--good)" : "var(--accent)"}) : "";
-  return `<article class="car ${u.passes ? "" : "off"}" data-wkey="used:${esc(u.id)}">
+  return `<article class="car ${u.passes ? "" : "off"}" data-p data-wkey="used:${esc(u.id)}">
     ${star("used:" + u.id, `${u.name} ${u.year || ""}`.trim(), u.url)}
     ${u.image ? `<a class="shot" href="${esc(u.url)}" target="_blank" rel="noopener" tabindex="-1"><img src="${esc(u.image)}" alt="${esc(u.name)}" loading="lazy" decoding="async" onerror="this.parentNode.remove()"></a>` : ""}
     <div class="top-row"><div><h3><a href="${esc(u.url)}" target="_blank" rel="noopener">${esc(u.name)}</a></h3><div class="sub">${u.year || ""}${u.reg_date ? ` · registered ${dmyy(u.reg_date)}` : ""}${u.brand_rank ? ` · #${u.brand_rank} ${u.drivetrain === "ev" ? "EV" : "petrol"} brand` : ""}${u.popularity ? ` · #${u.popularity} new model` : ""}</div></div>
@@ -976,7 +976,7 @@ function bikesView() {
   <div class="head"><div><h2>Motorbikes</h2><p>Used bikes on SGBikemart by licence class. Shortlist: at most ${money(b.filters?.price_ceiling_sgd)}, at least ${b.filters?.min_coe_years_remaining} years of COE left, believable mileage. Deposit ${Math.round((b.financing?.deposit_pct || 0) * 100)}%, instalment ${((b.financing?.flat_rate || 0) * 100).toFixed(1)}% flat over ${b.financing?.tenure_years} years or the COE left.</p></div></div>
   <div class="bar"><div class="chips" data-f="cls">${["2B", "2A", "2"].map(c => `<button type="button" data-v="${c}" aria-pressed="${st.cls === c}">${names[c]} <span>${(b.classes?.[c] || []).length}</span></button>`).join("")}</div></div>
   <div class="count"><b>${rows.length}</b> bikes · <b>${rows.filter(r => r.passes).length}</b> on the shortlist</div>
-  ${rows.length ? `<div class="grid">${rows.map(r => `<article class="car ${r.passes ? "" : "off"}">
+  ${rows.length ? `<div class="grid">${rows.map(r => `<article class="car ${r.passes ? "" : "off"}" data-p>
     <div class="top-row"><div><h3><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a></h3><div class="sub">${r.year || ""}${r.cc ? ` · ${r.cc} cc` : ""}${r.type ? ` · ${esc(r.type)}` : ""}</div></div><div class="badges">${r.electric ? badge("Electric", "acc") : ""}${r.passes ? badge("Shortlist", "good") : ""}</div></div>
     <div class="price"><span class="p">${money(r.price)}</span></div>
     <div class="specs"><div><span>Mileage</span><b>${r.mileage_km != null ? int(r.mileage_km) + " km" : "not stated"}</b></div><div><span>COE left</span><b>${r.coe_left != null ? r.coe_left.toFixed(1) + " y" : "n/a"}</b></div><div><span>Depreciation a year</span><b>${money(r.dep_year)}</b></div>${r.finance ? `<div><span>Deposit</span><b>${money(r.finance.deposit)}</b></div><div><span>Monthly, ${r.finance.tenure}y</span><b>${money(r.finance.monthly)}</b></div>` : ""}</div>
@@ -1086,8 +1086,13 @@ function countUp(root) {
 const RISE = ".head, .bento > *, .coe, .pick, .drop, .g, .rk, table.t, .bar, .count, .car, .tbl, .alerts, .empty, .two > div > h3";
 function choreo(el) {
   if (REDUCED.matches) return;
-  // blocks past the 17th start below the fold: they rise on scroll (motion kit data-p) instead of on page entry
-  el.querySelectorAll(RISE).forEach((n, i) => { if (i > 16) { n.setAttribute("data-p", ""); return; } n.classList.add("rise"); n.style.setProperty("--i", i); });
+  // first screen: load-time stagger (hero stays). Everything below rises on scroll (motion kit data-p).
+  const vh = innerHeight; let k = 0;
+  el.querySelectorAll(RISE).forEach(n => {
+    const r = n.getBoundingClientRect();
+    if (r.top < vh * 0.9) { n.removeAttribute("data-p"); n.classList.add("rise"); n.style.setProperty("--i", Math.min(k++, 16)); }
+    else if (r.height < vh) n.setAttribute("data-p", "");
+  });
 }
 // Filter and sort transitions: cards that stay glide to their new place (FLIP, transform only); new ones fade up.
 function rects(el) {
