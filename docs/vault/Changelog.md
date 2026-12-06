@@ -5,6 +5,7 @@ updated: 2026-10-20
 # Changelog
 
 ## 2026-12-06
+- feat: motion kit round 2: only first-screen blocks keep the load-time rise; all other cards, tiles and tables rise on scroll (data-p set in choreo and in the .car templates). site/index.html.
 - feat: motion kit added (scroll reveal + page change). New site/motion.css (unchanged kit), linked in site/index.html; the Today/New/Used/... tab swap runs in document.startViewTransition, the sidebar is data-mk-nav, blocks past the 17th on a page get data-p (scroll rise) instead of the entry rise.
 
 ## 2026-10-20
