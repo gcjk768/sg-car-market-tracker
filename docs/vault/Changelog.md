@@ -4,6 +4,9 @@ updated: 2026-10-20
 ---
 # Changelog
 
+## 2026-12-06
+- feat: motion kit added (scroll reveal + page change). New site/motion.css (unchanged kit), linked in site/index.html; the Today/New/Used/... tab swap runs in document.startViewTransition, the sidebar is data-mk-nav, blocks past the 17th on a page get data-p (scroll rise) instead of the entry rise.
+
 ## 2026-10-20
 - chore: `claude -p` fallback. The compose file mounts `/volume1/docker/claude-fallback` at `/fb` (read-only) and puts it first on PATH; its `claude` wrapper runs the real claude on `ANTHROPIC_API_KEY` and, if that call fails because the API credit, spend limit or key is gone, re-runs the same call once on the subscription (`CLAUDE_FALLBACK_OAUTH_TOKEN` or the saved login) for the next 10 minutes. On that run it drops `--bare` and maps explicit model ids to the aliases haiku/sonnet/opus. A 429 or 5xx never triggers it.
 - chore: Claude calls billed to the API key (ANTHROPIC_API_KEY, prepaid credit) instead of the subscription token. model haiku -> claude-haiku-5-5.

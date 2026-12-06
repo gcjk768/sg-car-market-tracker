@@ -451,11 +451,12 @@ dialog#howd button:hover{background:var(--plate);color:var(--plate-ink);border-c
 .entering .coe .sp svg{animation:grow 1.1s var(--ease) both .3s}
 @keyframes grow{from{transform:scaleX(0)}}
 </style>
+<link rel="stylesheet" href="motion.css">
 </head>
 <body>
 <div id="sweep" aria-hidden="true"></div>
 <div class="shell">
-<aside class="rail">
+<aside class="rail" data-mk-nav>
   <a class="brand" href="#today" aria-label="SG Car Market, home">
     <span class="mark">SG<br><i>CAR</i><br>MARKET</span>
     <span class="tag">Singapore COE and car prices, every morning</span>
@@ -1085,7 +1086,8 @@ function countUp(root) {
 const RISE = ".head, .bento > *, .coe, .pick, .drop, .g, .rk, table.t, .bar, .count, .car, .tbl, .alerts, .empty, .two > div > h3";
 function choreo(el) {
   if (REDUCED.matches) return;
-  el.querySelectorAll(RISE).forEach((n, i) => { n.classList.add("rise"); n.style.setProperty("--i", Math.min(i, 16)); });
+  // blocks past the 17th start below the fold: they rise on scroll (motion kit data-p) instead of on page entry
+  el.querySelectorAll(RISE).forEach((n, i) => { if (i > 16) { n.setAttribute("data-p", ""); return; } n.classList.add("rise"); n.style.setProperty("--i", i); });
 }
 // Filter and sort transitions: cards that stay glide to their new place (FLIP, transform only); new ones fade up.
 function rects(el) {
@@ -1197,8 +1199,16 @@ function show() {
   const name = (location.hash || "#today").slice(1).split("?")[0];
   if (!VIEWS[name]) { location.hash = "#today"; return; }
   document.querySelectorAll("nav a").forEach(a => a.getAttribute("href") === "#" + name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
-  document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === name));
-  if (current !== name) { render(name, true); current = name; window.scrollTo({top: 0, behavior: "instant"}); sweep(); }
+  const change = () => {
+    document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === name));
+    if (current !== name) { render(name, true); current = name; window.scrollTo({top: 0, behavior: "instant"}); sweep(); }
+  };
+  // motion kit: the page change animation (not on first load or with reduced motion)
+  if (document.startViewTransition && current && current !== name && !REDUCED.matches) document.startViewTransition(change).updateCallbackDone.then(focusCard);
+  else { change(); focusCard(); }
+}
+function focusCard() {
+  const name = current;
   if (FOCUS) {
     const card = [...document.querySelectorAll("#" + name + " [data-wkey]")].find(c => c.dataset.wkey === FOCUS);
     FOCUS = null;
