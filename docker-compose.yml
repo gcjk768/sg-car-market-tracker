@@ -58,6 +58,7 @@ services:
   car-site:
     image: nginx:1.27-alpine
     container_name: car-site
+    mem_limit: 64m              # a runaway process cannot starve the NAS (2026-12-06)
     ports:
       - "8786:80"
     volumes:
