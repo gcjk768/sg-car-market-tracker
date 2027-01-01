@@ -100,8 +100,7 @@ def e2e_config(tmp_path, cfg, server, monkeypatch):
         "motorist": f"{server}/used-cars?page={{page}}",
     }
     cfg["used"]["max_list_pages"] = 1
-    # The owner's robots override reads Mazda through the browser whatever _allowed says: it sent this test to the real site.
-    cfg["official"]["playwright_robots_override"] = []
+    cfg["official"]["enabled"] = False   # the brands' own sites have no fixture server here; the test used to ask the real ones
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     BaseScraper._throttle = None

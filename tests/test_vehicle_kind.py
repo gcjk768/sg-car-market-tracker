@@ -30,7 +30,7 @@ def test_extra_model_urls_are_opened_first(monkeypatch):
     cfg["new_ev"]["extra_model_urls"] = ["https://www.sgcarmart.com/new-cars/info/21506/tesla-model-y-electric"]
     s = SgcarmartNewEvScraper(cfg, "test", date(2026, 10, 2))
     opened = []
-    monkeypatch.setattr(s, "fetch", lambda url: opened.append(url) or "")
+    monkeypatch.setattr(s, "fetch_or_render", lambda url: opened.append(url) or "")
     monkeypatch.setattr(s, "parse", lambda html: [{"slug": "byd", "url": "https://www.sgcarmart.com/new-cars/info/1/byd-seal-electric", "title": "b"}])
     monkeypatch.setattr(s, "parse_model", lambda html, url: [])
     try:
