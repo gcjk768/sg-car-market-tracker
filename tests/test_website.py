@@ -142,6 +142,24 @@ def test_an_ev_on_both_lists_keeps_its_official_price_and_shows_once(cfg, tmp_pa
     assert len(attos) == 1 and attos[0]["price"] == 182888 and attos[0]["price_source"] == "official"
 
 
+def test_the_page_is_told_which_lists_the_last_run_missed_and_the_day_each_is_from(cfg, tmp_path, offline):
+    db = _db(tmp_path)
+    clean = site.build(cfg, db, TODAY, "ua")
+    assert clean["stale"] == [] and clean["unavailable"] == {}      # nothing missed: the page says "Updated ..."
+    later = date(2026, 10, 20)                                      # Sgcarmart blocked the run four days on
+    block = {"new_ev": "www.sgcarmart.com blocked the scrape: 429", "used sgcarmart ev": "blocked", "used sgcarmart ice": "blocked"}
+    db.set_state("last_run_health", json.dumps({"date": later.isoformat(), "blocked": block,
+                                                 "unavailable": {**block, "new_cars": "only 5 rows read against 613"}}))
+    data = site.build(cfg, db, later, "ua")
+    assert data["checked_on"] == "2026-10-20" and set(data["unavailable"]) == set(block) | {"new_cars"}
+    assert data["list_dates"] == {"new_ev": "2026-10-16", "new_cars": "2026-10-16", "used sgcarmart": "2026-10-16",
+                                  "used motorist": "2026-10-16"}
+    assert data["stale"] == [{"list": "New car list", "on": "2026-10-16", "blocked": False},
+                             {"list": "New EV prices", "on": "2026-10-16", "blocked": True},
+                             {"list": "Sgcarmart used cars", "on": "2026-10-16", "blocked": True}]
+    assert data["stats"]["new_ev_variants"] == clean["stats"]["new_ev_variants"] > 0   # the last full list is still shown
+
+
 def test_car_image_comes_from_the_model_id_in_the_price_list_link(cfg):
     url = "https://www.sgcarmart.com/new-cars/info/21974/aion-hyptec-ht-electric"
     assert site.car_image(url, cfg) == "https://i.i-sgcm.com/new_cars/cars/21974/21974_m.jpg"

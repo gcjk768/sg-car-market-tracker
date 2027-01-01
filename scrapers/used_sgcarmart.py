@@ -15,7 +15,11 @@ class SgcarmartUsedScraper(UsedScraperBase):
     needs_js = True
 
     def _get(self, url: str) -> str:
-        return self.fetch_rendered(url) if "/listing" in url else self.fetch(url)
+        # Plain GET first, the NAS browser once the plain client is refused (403 on every page since 2026-12-12),
+        # with the stop rule of BaseScraper.fetch_or_render. A results page is never asked plainly; a car's own
+        # page can wait for tomorrow when the day's page budget is read.
+        results = "/listing" in url
+        return self.fetch_or_render(url, js=results, spare=not results)
     labels = {
         "reg_date": ("reg date",),
         "owners": ("no. of owners", "no of owners"),

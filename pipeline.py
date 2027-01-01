@@ -15,6 +15,7 @@ from ai import ClaudeCli
 from coe_forecast import forecast
 from db import Database
 from models import FuelPrice
+from scrapers.base import ScraperUnavailable, SourceBlocked
 from scrapers.coe import DataGovCoeScraper, ensure_schedule, scrape_coe
 from scrapers.fuel_cnergy import scrape_cnergy
 from scrapers.fuel_price import pick_price, scrape_fuel_price
@@ -34,12 +35,14 @@ USED_SCRAPERS = {
     "motorist": MotoristUsedScraper,
 }
 
-# Scrape steps per --section, in run order.
+# Scrape steps per --section, in run order. The two Sgcarmart price lists come before its used cars and the 360
+# viewer checks: those pages can wait, and only use what the lists leave of the day's page budget
+# (general.browser_fallback.max_pages_per_day).
 SECTION_STEPS = {
     "coe": ("coe",),
     "new": ("new_ev", "new_cars", "view360", "official"),
     "used": ("fuel", "used"),
-    "all": ("fuel", "coe", "used", "new_ev", "new_cars", "view360", "official"),
+    "all": ("fuel", "coe", "new_ev", "new_cars", "used", "view360", "official"),
 }
 
 
@@ -51,6 +54,8 @@ class Pipeline:
         self.ua = user_agent
         self.force = force
         self.unavailable: dict[str, str] = {}
+        # The unavailable sections a site itself stopped (a 429, a captcha, repeated 403s): never retried or repaired.
+        self.blocked: dict[str, str] = {}
         self.coe_forecasts: dict = {}
         self.ai = ClaudeCli(cfg)
 
@@ -58,6 +63,19 @@ class Pipeline:
         """Run the scrape steps of one section and store the results."""
         for step in SECTION_STEPS[section]:
             getattr(self, f"run_{step}")()
+
+    def _down(self, key: str, exc: Exception) -> None:
+        self.unavailable[key] = str(exc)
+        if isinstance(exc, SourceBlocked):
+            self.blocked[key] = str(exc)
+
+    def _check_complete(self, table: str, rows: int) -> None:
+        """Refuse a price list much shorter than the last one stored: the site shows the newest list, so a half read
+        one would replace a full one (a self repair's dry runs did that in December 2026)."""
+        share = float(self.cfg.get("resilience", {}).get("min_list_share", 0.6))
+        last, day = self.db.last_list(table, self.run_date)
+        if rows < share * last:
+            raise ScraperUnavailable(f"only {rows} rows read against {last} on {day}, under {share:.0%}: not stored")
 
     # Steps
 
@@ -129,7 +147,7 @@ class Pipeline:
 
     def run_used(self) -> None:
         for name, cls in USED_SCRAPERS.items():
-            ok = True
+            ok = True   # every results page of both searches was read, so a car not seen today is gone
             for group in ("ev", "ice"):
                 if name not in self.cfg["used"]["searches"][group]["urls"]:
                     continue  # source switched off in config.yaml
@@ -137,12 +155,19 @@ class Pipeline:
                 try:
                     listings = scraper.run()
                     stats = self.db.upsert_used_listings(listings, self.run_date)
-                    log.info("%s %s: %d listings, %d new, %d drops", name, group, len(listings), stats["new"], stats["drops"])
+                    # On today's results pages but their own page failed or was never asked: still listed, not gone.
+                    self.db.seen_today(name, scraper.unread, self.run_date)
+                    ok = ok and not scraper.pages_missed
+                    log.info("%s %s: %d listings, %d new, %d drops, %d pages not read", name, group, len(listings),
+                             stats["new"], stats["drops"], len(scraper.unread))
                     vault.event("🔎", f"scraped {name} {group}", f"{len(listings)} listings, {stats['new']} new, {stats['drops']} drops")
+                    if scraper.blocked:
+                        self._down(f"used {name} {group}", scraper.blocked)
+                        vault.event("⚠️", f"{name} {group} blocked", str(scraper.blocked)[:160])
                 except Exception as exc:
                     ok = False
                     log.error("used scraper %s %s failed: %s", name, group, exc)
-                    self.unavailable[f"used {name} {group}"] = str(exc)
+                    self._down(f"used {name} {group}", exc)
                     vault.event("⚠️", f"{name} {group} unavailable", str(exc)[:160])
                 finally:
                     scraper.close()
@@ -157,13 +182,14 @@ class Pipeline:
     def run_new_ev(self) -> None:
         try:
             variants, notes = scrape_new_evs(self.cfg, self.ua, self.run_date, self.force)
+            self._check_complete("new_ev_prices", len(variants))
             self.db.upsert_new_ev(variants, self.run_date)
             self.db.put_view360(view360_links(variants), self.run_date, exact=True)
             if notes:
                 log.info("brand page check: %s", "; ".join(f"{k}: {v}" for k, v in sorted(notes.items())))
         except Exception as exc:
             log.error("new EV scrape failed: %s", exc)
-            self.unavailable["new_ev"] = str(exc)
+            self._down("new_ev", exc)
         # The site ranks new EVs by their brand's registrations per body type (LTA table M03 by body type).
         if (self.db.new_ev_on(self.run_date) and self.cfg["new_ev"].get("rank_by", "sales") == "sales"
                 and not scrape_body_types(self.cfg, self.ua, self.run_date, self.force)):
@@ -175,6 +201,7 @@ class Pipeline:
             return
         try:
             variants = scrape_new_cars(self.cfg, self.ua, self.run_date, self.force)
+            self._check_complete("new_car_prices", len(variants))
             self.db.upsert_new_cars(variants, self.run_date)
             # the listing says which models have a 360 view; the EV pages above gave the exact viewer for some
             self.db.put_view360({v.model_id: v.listing_url for v in variants if v.has_360 and v.model_id}, self.run_date, exact=False,
@@ -183,7 +210,7 @@ class Pipeline:
             vault.event("🚗", "scraped new car list", f"{len(variants)} variants, {len({(v.make, v.model) for v in variants})} models")
         except Exception as exc:
             log.error("new car listing failed: %s", exc)
-            self.unavailable["new_cars"] = str(exc)
+            self._down("new_cars", exc)
 
     def run_view360(self) -> None:
         """Exact 360 viewer links for the models whose page the EV scraper does not open: a capped number of

@@ -19,12 +19,29 @@ general:
   db_path: data/cars.db
   log_dir: logs
   honour_robots_txt: true
+  # A site that answers the plain client with a 403 (Sgcarmart, every page since 2026-12-12) is read through the
+  # shared NAS browser instead: the same user agent, robots.txt, crawl delay and day cache, one page at a time
+  # (BaseScraper.fetch_or_render, the owner's web rule of 2027-01-01). The host is remembered in
+  # data/cache/source_state.json and the plain client is tried again after plain_recheck_days.
+  # Stop rule, in the browser too: a 429, a captcha or a challenge page blocks the host for the day at once. A 403
+  # in the browser fails that page only; this many in a row, or this many in one day, block the host for the day.
+  # To lift a block by hand, remove the host's blocked_on line from source_state.json.
+  # Volume: no more pages a day than the plain client read before the block (219 to 259 a day from 8 to 11 Dec
+  # 2026). The price lists are read first and are never cut (at most 197 pages under their own caps); a used
+  # car's own page and the 360 viewer checks use what is left of max_pages_per_day and wait for tomorrow after it.
+  browser_fallback:
+    plain_recheck_days: 7
+    max_403_in_a_row: 2
+    max_403_per_day: 3
+    max_pages_per_day: 259
+    verified_on: "2027-01-01"
 
 # Keeps the container alive and the website data fresh. Read by scheduler.py.
 resilience:
-  # The daily run is a child process and is stopped after this long. A full run takes about an
-  # hour because Sgcarmart asks for a 30 s crawl delay.
-  max_run_minutes: 180
+  # The daily run is a child process and is stopped after this long. A full run takes about two and
+  # a half hours: Sgcarmart asks for a 30 s crawl delay and up to 259 of its pages are read a day
+  # (general.browser_fallback.max_pages_per_day).
+  max_run_minutes: 240
   # A failed or degraded run is tried again after this many minutes, at most this many times a day.
   retry_after_minutes: 60
   max_retries_per_day: 2
@@ -38,10 +55,14 @@ resilience:
   # Log files rotate at this size, keeping this many old files.
   log_max_mb: 5
   log_backups: 5
-  # One alert a day when the daily run still fails after every retry and self repair. It is recorded
-  # as a vault Activity event and in sent_state key last_alert (database), for the vault and the site.
+  # One alert a day when the daily run still fails after every retry and self repair, or when a site blocked
+  # it (a block is never retried or repaired). It is recorded as a vault Activity event and in sent_state key
+  # last_alert (database), for the vault and the site.
   alert_on_failure: true
-  verified_on: "2026-09-30"
+  # A new EV or new car price list shorter than this share of the last one stored is not stored: the site
+  # shows the newest list, and a half read one must never replace a full one.
+  min_list_share: 0.6
+  verified_on: "2027-01-01"
 
 # Self repair through the Claude Code CLI (claude -p), used when a run keeps failing after its
 # retries, usually because a site changed its layout. Claude reads the log and today's cached

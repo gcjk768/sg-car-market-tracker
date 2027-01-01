@@ -14,6 +14,14 @@ def test_payload_has_fifteen_models_and_the_page_count():
     assert parse_search_list("<html>nothing</html>") == []
 
 
+def test_page_count_comes_from_the_payload_when_the_pager_text_is_missing():
+    # The page as the browser draws it has no "1 of 38" text: the scrape stopped at page 1 (23 of 613 variants).
+    drawn = PAGE.replace(">1<!-- --> of 38<", "><")
+    assert drawn != PAGE and parse_total_pages(drawn) == 38
+    assert parse_total_pages(drawn.replace('lastPageNum\\":38', 'lastPageNum\\":37')) == 37
+    assert parse_total_pages("<html>nothing</html>") == 1
+
+
 def test_variants_carry_fuel_power_engine_and_price_moves(cfg):
     v = SgcarmartNewCarScraper(cfg, "ua").parse(PAGE)
     noah = next(x for x in v if x.model == "Noah Hybrid MYCAR Edition")
@@ -75,7 +83,7 @@ def _view360_pipeline(cfg, tmp_path, monkeypatch, pages):
 
     import pipeline as pl
     from db import Database
-    from scrapers.base import BaseScraper
+    from scrapers.base import BaseScraper, HttpBlocked
 
     fetched = []
 
@@ -86,7 +94,14 @@ def _view360_pipeline(cfg, tmp_path, monkeypatch, pages):
             raise page
         return page
 
+    def refused(self, url, **k):   # the browser, asked once after a plain 403, is refused too
+        exc = HttpBlocked(f"403 for {url}")
+        exc.status = 403
+        raise exc
+
     monkeypatch.setattr(BaseScraper, "fetch", fetch)
+    monkeypatch.setattr(BaseScraper, "fetch_rendered", refused)
+    cfg["general"]["cache_dir"] = str(tmp_path / "cache")   # the host's block mark is kept beside the day caches
     cfg["new_cars"].update(view360_pages_per_run=3, view360_recheck_days=30)
     db = Database(tmp_path / "cars.db")
     return pl.Pipeline(cfg, db, date(2026, 10, 17), "ua"), db, fetched

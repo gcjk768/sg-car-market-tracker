@@ -47,3 +47,26 @@ def test_ev9_body_only_price_is_the_net_without_coe_figure():
     assert (ev9.price, ev9.list_price, ev9.packages) == (299_999, 345_999, {"Package (without COE)": 299_999})
     assert ev9.includes_coe == "without"
     assert "Body Only" in ev9.note
+
+
+def test_the_december_2026_layout_reads_every_row():
+    """Valid 24 December 2026 to 13 January 2027: "Model" and "Models" headers, discounts as ($30,000), two tables
+    under one category heading and EV4 and EV9 one blank line apart. Prices checked by eye against the list."""
+    rows = kia.parse((FIX / "kia_pricelist_24Dec26.txt").read_text(encoding="utf-8"))
+    assert [(r.model, r.variant, r.price, r.list_price) for r in rows] == [
+        ("Niro Hybrid", "Air", 192_999, 245_999),
+        ("Niro Hybrid", "Earth", 210_999, 263_999),
+        ("Sorento Hybrid", "Air", 224_999, 278_999),
+        ("Sorento Hybrid", "Earth", 236_999, 290_999),
+        ("Carnival Hybrid", "7-Seater", 274_999, 335_999),
+        ("Carnival Hybrid", "8-Seater (Indent)", 274_999, 328_999),
+        ("EV5", "Air", 198_999, 251_999),
+        ("EV5", "Earth", 218_999, 271_999),
+        ("EV4", "Clearance unit", 202_999, 273_999),
+        ("EV4", "2027 Indent", 217_999, 268_999),
+        ("EV9", "Dual Motor Long Range GT-Line (Body Only)", 309_999, 355_999),
+    ]
+    carnival = rows[4]
+    assert carnival.packages == {"Platinum": 286_999, "Standard": 281_999, "Standard promotion": 274_999}
+    assert "limited number" in carnival.note and rows[5].packages == {"Platinum": 279_999, "Standard": 274_999}
+    assert [r.model for r in rows if r.includes_coe == "without"] == ["EV9"]

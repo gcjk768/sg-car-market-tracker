@@ -8,6 +8,8 @@
   Claude CLI to repair the code, keeps the change only if it is safe and works, and the run
   starts again. After every retry and repair, one alert a day says what still fails: it goes to
   the vault's Activity log and to sent_state key last_alert.
+* A section a site itself blocked (a 429, a captcha, repeated 403s: `blocked` in the run's health) is
+  not a code fault. It is never crawled again that day and never sent to self repair: one alert.
 * On COE result days, starts coe_watch.py (coe.results_watch), which updates the site as soon as
   the new tender is out. A few times a day runs news_watch.py, and bid_capture.py while bidding
   is open.
@@ -42,7 +44,8 @@ from settings import PROJECT_ROOT, load_config
 
 log = logging.getLogger("scheduler")
 
-DONE_STATUSES = ("ok",)
+# A run that finished, with or without every section: a restart of the container must not crawl again that day.
+DONE_STATUSES = ("ok", "partial", "blocked")
 
 
 def next_run(now: datetime, schedule_time: str) -> datetime:
@@ -233,15 +236,20 @@ class Supervisor:
             self._after_heal(code, now)
 
     def _after_report(self, code: int, now: datetime) -> None:
-        from heal import failing_keys
+        from heal import failing_keys, repairable
 
-        failing = failing_keys(self._health().get("unavailable", {}),
-                               self.cfg.get("self_heal", {}).get("ignore_unavailable", []))
+        health = self._health()
+        blocked = sorted(health.get("blocked") or {})
+        failing = failing_keys(repairable(health), self.cfg.get("self_heal", {}).get("ignore_unavailable", []))
         if code == 0 and not failing:
-            log.info("report finished cleanly")
+            if blocked:   # the site's own answer: no retry crawl, no repair, one alert
+                log.warning("report finished, blocked today and not asked again: %s", ", ".join(blocked))
+                self._alert("blocked: " + ", ".join(blocked), "A site blocked the daily run and nothing was asked again")
+            else:
+                log.info("report finished cleanly")
             self.failures_today = 0
             return
-        what = self._describe(code, failing)
+        what = self._describe(code, failing + [f"{k} (blocked)" for k in blocked])
         self.failures_today += 1
         log.warning("report failed (%s), failure %d today", what, self.failures_today)
         # Exit 2 alone means only the site data write failed: a retry may help, a code repair will not.
@@ -282,12 +290,12 @@ class Supervisor:
             parts.append("unavailable: " + ", ".join(failing))
         return "; ".join(parts) or "unknown"
 
-    def _alert(self, what: str) -> None:
+    def _alert(self, what: str, lead: str = "The daily run still fails after every retry") -> None:
         if self.alerted_today or not self.res.get("alert_on_failure", True):
             return
         self.alerted_today = True
         nxt = self.next_daily.strftime("%a %d %b %H:%M")
-        text = (f"The daily run still fails after every retry: {what}. "
+        text = (f"{lead}: {what}. "
                 f"Next scheduled run: {nxt}. Details in logs/run.log on the NAS.")
         log.error("alerting: %s", what)
         try:

@@ -8,7 +8,8 @@ usually because a site changed its layout and a parser no longer finds its field
    today's cached pages, limited by self_heal.allowed_tools, max_turns and max_budget_usd,
 3. rejects the attempt if any file outside self_heal.editable changed, or a file was added
    outside self_heal.addable, or a file was deleted,
-4. runs the test suite, then a dry run (`python main.py --dry-run`) against today's cached pages,
+4. runs the test suite, then a dry run (`python main.py --dry-run`) against today's cached pages, on a copy of the
+   database (data/cars.dry-run.db): the live database is never written,
 5. keeps the change only when the tests pass and the failed sections recover without new ones
    failing. Otherwise every file goes back to its snapshot.
 
@@ -52,6 +53,13 @@ class HealResult:
 
 
 # Failure keys
+
+
+def repairable(health: dict[str, Any]) -> dict[str, str]:
+    """A run's unavailable sections without the blocked ones. A block is the site's own answer (a 429, a captcha,
+    repeated 403s in the browser), never a code fault: it is not retried and not repaired."""
+    blocked = health.get("blocked") or {}
+    return {k: v for k, v in (health.get("unavailable") or {}).items() if k not in blocked}
 
 
 def failing_keys(unavailable: dict[str, str] | None, ignore: list[str] | tuple = ()) -> list[str]:
@@ -141,8 +149,11 @@ def build_prompt(unavailable: dict[str, str], log_tail: str, cache_dir: Path, cf
         f"* Only edit files under {', '.join(editable)}. You may add new files under {', '.join(addable)}, "
         "for example a copy of a cached page as a fixture and a test for the new layout. Do not edit "
         "config.yaml, existing tests or anything else.\n"
-        "* Do not bypass robots.txt, throttling, CAPTCHAs, logins or other anti bot measures. If a site "
-        "now blocks automated access, change nothing and say so.\n"
+        "* Web rule (the owner's, 2027-01-01): robots.txt, the crawl delay, the day cache and the app's own user "
+        "agent always hold. A page that answers the plain client with a 403 is read through the shared browser with "
+        "BaseScraper.fetch_or_render, which carries the stop rule. Never change the user agent, add a proxy, a "
+        "stealth plugin or a captcha solver, skip robots.txt or retry a refusal. A captcha, a challenge page or a "
+        "429 means stop: change nothing and say so.\n"
         "* If the failure is not a code problem (network down, site offline, Claude login errors), "
         "change nothing and say so.\n"
         "* Keep the change small. Keep support for the old layout where you can, so existing tests pass.\n"
@@ -212,13 +223,15 @@ def dry_run_failures(cfg: dict[str, Any], root: Path) -> Optional[dict[str, str]
         return None
     if proc.returncode != 0:
         return None
-    return read_health(cfg, root).get("unavailable", {})
+    return repairable(read_health(cfg, root, dry_run=True))
 
 
-def read_health(cfg: dict[str, Any], root: Path) -> dict[str, Any]:
-    from db import Database
+def read_health(cfg: dict[str, Any], root: Path, dry_run: bool = False) -> dict[str, Any]:
+    """The last run's health from the live database, or the last dry run's from its copy."""
+    from db import Database, dry_run_copy
 
-    db = Database(root / cfg["general"]["db_path"])
+    path = root / cfg["general"]["db_path"]
+    db = Database(dry_run_copy(path, refresh=False) if dry_run else path)
     try:
         raw = db.get_state("last_run_health")
     finally:
@@ -324,7 +337,7 @@ def main() -> int:
     res = cfg.get("resilience", {})
     setup_logging(root / cfg["general"]["log_dir"], res.get("log_max_mb", 5), res.get("log_backups", 5), filename="heal.log")
     health = read_health(cfg, root)
-    result = attempt(cfg, root, health.get("unavailable", {}))
+    result = attempt(cfg, root, repairable(health))
     log.info("%s", notice(result))
     vault.event("🩹", f"self repair {result.status}", f"{', '.join(result.failing) or 'crashed run'}: {result.reason[:160]}")
     return 0 if result.status == "kept" else 1

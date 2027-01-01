@@ -10,8 +10,7 @@ from urllib.parse import urljoin
 from selectolax.parser import HTMLParser
 
 from models import CoeCategory, NewEvVariant
-from scrapers.base import BaseScraper, ScraperUnavailable
-from scrapers.official import BLOCK_MARKERS
+from scrapers.base import BaseScraper, BudgetSpent, HttpBlocked, ScraperUnavailable, SourceBlocked
 from scrapers.parse_utils import clean, first_match, label_values, parse_money, parse_number, tables, text_of
 
 log = logging.getLogger(__name__)
@@ -93,31 +92,31 @@ def view360_links(variants: list[Any]) -> dict[int, str]:
 
 def exact_view360(cfg: dict[str, Any], user_agent: str, run_date: date, force: bool,
                   pages: list[tuple[int, str]]) -> tuple[dict[int, str], list[int]]:
-    """Open the given (model id, model page) pages one at a time through the usual fetch (robots.txt, crawl
-    delay, day cache) and read each one's 360 viewer link. Returns ({model id: viewer link}, [model ids
-    checked]). A page that fails counts as checked and waits for the recheck like one without a viewer; a
-    403, 429 or challenge page stops the rest for the day, and that page stays unchecked."""
+    """Open the given (model id, model page) pages one at a time through the usual route (fetch_or_render:
+    robots.txt, crawl delay, day cache, the browser once the plain client is refused) and read each one's 360
+    viewer link. Returns ({model id: viewer link}, [model ids checked]). A page that fails counts as checked and
+    waits for the recheck like one without a viewer; a 403 in the browser, a 429, a challenge page or a spent page
+    budget stops the rest for the day, and that page stays unchecked."""
     s = SgcarmartNewEvScraper(cfg, user_agent, run_date, force)
     links: dict[int, str] = {}
     checked: list[int] = []
     try:
         for mid, url in pages:
             try:
-                html = s.fetch(url)
+                html = s.fetch_or_render(url, spare=True)
+            except BudgetSpent as exc:   # the links are extras: they only use what the lists left of the day's pages
+                log.info("360 viewer check waits for tomorrow: %s", exc)
+                break
+            except HttpBlocked as exc:   # and one refusal is enough to stop asking today
+                log.warning("sgcarmart refused the 360 viewer check, stopped for today: %s", exc)
+                break
             except Exception as exc:
-                resp = getattr(exc.__cause__, "response", None)
-                if resp is not None and resp.status_code in (403, 429):
-                    log.warning("sgcarmart blocked the 360 viewer check, stopped for today: %s", exc)
-                    break
                 log.warning("360 viewer check of %s failed: %s", url, exc)
                 checked.append(mid)
                 continue
             link = view360_link(html, cfg)
             if link:
                 links[mid] = link
-            elif any(m in html.lower() for m in BLOCK_MARKERS):
-                log.warning("sgcarmart answered %s with a challenge page, 360 viewer check stopped for today", url)
-                break
             checked.append(mid)
     finally:
         s.close()
@@ -285,7 +284,7 @@ class SgcarmartNewEvScraper(BaseScraper):
         return variants
 
     def run(self) -> list[NewEvVariant]:
-        models = self.parse(self.fetch(self.index_url))
+        models = self.parse(self.fetch_or_render(self.index_url))
         if not models:
             raise ScraperUnavailable("no electric models found on the new cars index, layout may have changed")
         # Model pages Sgcarmart has but does not link from its EV index (Tesla, Xpeng and others), first.
@@ -295,7 +294,9 @@ class SgcarmartNewEvScraper(BaseScraper):
         out: list[NewEvVariant] = []
         for m in models[: self.max_models]:
             try:
-                out.extend(self.parse_model(self.fetch(m["url"]), m["url"]))
+                out.extend(self.parse_model(self.fetch_or_render(m["url"]), m["url"]))
+            except SourceBlocked:   # the site stopped us: no half list, the site keeps the last full one
+                raise
             except Exception as exc:
                 log.warning("new EV model page %s failed: %s", m["url"], exc)
         if not out:

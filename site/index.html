@@ -100,6 +100,8 @@ html:not([data-theme]) .theme::before{transform:none}
 
 /* ---------- content column ---------- */
 .stage{min-width:0}
+.gaps{padding:10px clamp(18px,3.2vw,52px);background:var(--warn-soft);border-bottom:2px solid var(--ink);font-size:14px;line-height:1.45}
+.gaps b{font-weight:600}
 main{padding:0 clamp(18px,3.2vw,52px) 80px}
 .view{display:none}
 .view.on{display:block}
@@ -471,6 +473,7 @@ dialog#howd button:hover{background:var(--plate);color:var(--plate-ink);border-c
 </aside>
 <div class="stage">
 <div class="ticker" id="ticker" aria-label="Latest COE premiums" role="marquee"><div class="belt" id="belt"></div></div>
+<p class="gaps" id="gaps" hidden></p>
 <main>
   <div id="loading"><div class="skel"></div><div class="skel" style="max-width:300px"></div><p>Loading today's market</p></div>
   <div id="today" class="view"></div>
@@ -1145,10 +1148,26 @@ function ago(ms) {
 function paintFresh() {
   if (!D) return;
   const at = new Date(D.generated_at), age = Date.now() - at.getTime();
-  lastFresh = "Updated " + ago(age);
+  const gaps = D.stale || [];   // lists the last run could not read: say so instead of "Updated 1 h ago"
+  lastFresh = gaps.length ? `${gaps.length} ${gaps.length === 1 ? "list" : "lists"} not updated` : "Updated " + ago(age);
   freshEl.textContent = lastFresh;
   freshEl.title = "Data built " + at.toLocaleString("en-SG") + " (" + D.run_date + " run)";
-  freshEl.classList.toggle("stale", age > 30 * 3600e3);
+  freshEl.classList.toggle("stale", age > 30 * 3600e3 || gaps.length > 0);
+}
+/* The strip under the ticker: each list the last run missed, with the day its prices are from. */
+function paintGaps() {
+  const el = $("#gaps"), gaps = D.stale || [];
+  el.hidden = !gaps.length;
+  if (!gaps.length) return;
+  const day = s => new Date(s + "T00:00:00").toLocaleDateString("en-SG", {day: "numeric", month: "short", year: "numeric"});
+  const head = document.createElement("b");
+  head.textContent = "Not updated in the last run" + (D.checked_on ? ` (${day(D.checked_on)})` : "") + ": ";
+  el.replaceChildren(head);
+  gaps.forEach((g, i) => {
+    const s = document.createElement("span");
+    s.textContent = g.list + (g.on ? `, last read ${day(g.on)}` : "") + (g.blocked ? " (the site refused us)" : "") + (i < gaps.length - 1 ? ";" : ".");
+    el.append(s, " ");
+  });
 }
 new MutationObserver(() => { if (freshEl.textContent !== lastFresh) paintFresh(); }).observe(freshEl, {childList: true, characterData: true, subtree: true});
 setInterval(paintFresh, 60000);
@@ -1279,6 +1298,7 @@ fetch("live/data.json", {cache: "no-cache"}).then(r => { if (!r.ok) throw new Er
   $("#stamp").textContent = "Updated " + at.toLocaleDateString("en-SG", {weekday: "short", day: "numeric", month: "short"}) + ", " + at.toLocaleTimeString("en-SG", {hour: "2-digit", minute: "2-digit"});
   $("#foot-l").textContent = `Built ${at.toLocaleString("en-SG")} from the ${d.run_date} run. Prices and figures are the sites' own; estimates follow config.yaml.`;
   $("#loading").remove();
+  paintGaps();
   paintTicker();
   show();
   navCount();

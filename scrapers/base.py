@@ -6,6 +6,7 @@ Every concrete scraper subclasses BaseScraper and implements parse().
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import random
@@ -27,6 +28,7 @@ log = logging.getLogger(__name__)
 
 BLOCK_MARKERS = ("just a moment", "verify you are human", "prove you are human", "captcha", "access denied",
                  "attention required")
+CHALLENGE_MARKERS = ("just a moment", "verify you are human", "prove you are human", "captcha")   # not a plain refusal
 
 
 def _transient(exc: BaseException, retry_429: bool = True) -> bool:
@@ -48,8 +50,27 @@ class FetchError(Exception):
     """Raised when a page could not be fetched after retries."""
 
 
+def is_challenge(text: str) -> bool:
+    """A captcha or "verify you are human" page: a short page that says so near the top. A full page can carry the
+    word captcha in a script tag (Sgcarmart's 700 KB pages do), so a long page never counts."""
+    return len(text) < 30000 and any(m in text[:5000].lower() for m in BLOCK_MARKERS)
+
+
 class HttpBlocked(FetchError):
     """The browser got a 403 or 429: the site said no, and it is never retried around."""
+
+    status = 0   # the HTTP status, set where it is raised
+    challenge = False   # the refusal was a captcha or "verify you are human" page
+
+
+class SourceBlocked(HttpBlocked):
+    """The site stopped the scrape: a 429, a captcha or challenge page, or repeated 403s in the browser. The host is
+    marked with the date and the reason, logged once, and gets no more requests that day."""
+
+
+class BudgetSpent(FetchError):
+    """Our own stop, not the site's: the day's page budget for the host is read, so a page that can wait
+    (general.browser_fallback.max_pages_per_day) is not asked today."""
 
 
 class RobotsDisallowed(Exception):
@@ -85,7 +106,8 @@ class BaseScraper(ABC):
     """Base class for all scrapers.
 
     Subclasses set `name` and implement `parse`, which returns pydantic models. Use `fetch`
-    for static pages and `fetch_rendered` for pages that need JavaScript.
+    for static pages, `fetch_rendered` for pages that need JavaScript, and `fetch_or_render` for a
+    site that refuses the plain client (Sgcarmart since 2026-12-12).
     """
 
     name: ClassVar[str] = "base"
@@ -238,6 +260,113 @@ class BaseScraper(ABC):
         except httpx.HTTPError as exc:
             raise FetchError(f"{url}: {exc}") from exc
 
+    # Plain first, then the NAS browser (the owner's web rule of 2027-01-01)
+
+    def _state_path(self) -> Path:
+        return self.cache_root.parent / "source_state.json"
+
+    def _all_state(self) -> dict[str, dict[str, Any]]:
+        try:
+            state = json.loads(self._state_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return state if isinstance(state, dict) else {}
+
+    def _host_state(self, host: str) -> dict[str, Any]:
+        """What is remembered about a host across runs, kept in source_state.json beside the day caches:
+        browser_since (the day the plain client got a 403), blocked_on and blocked_why, refused_on with refused
+        (the pages the browser got a 403 for that day) and refused_row (how many of them in a row), and pages_on
+        with pages (how many pages were asked of it that day)."""
+        return self._all_state().get(host, {})
+
+    def _remember(self, host: str, **changes: Any) -> None:
+        """Update a host's entry. A value of None removes the key."""
+        state = self._all_state()
+        state[host] = {k: v for k, v in {**state.get(host, {}), **changes}.items() if v is not None}
+        path = self._state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _block(self, host: str, why: str) -> None:
+        """Mark the host blocked for the day and stop. Logged here, once: every later ask raises without a request."""
+        self._remember(host, blocked_on=self.run_date.isoformat(), blocked_why=why)
+        log.error("%s blocked the scrape, no more requests to it today: %s", host, why)
+        raise SourceBlocked(f"{host} blocked the scrape: {why}")
+
+    def fetch_or_render(self, url: str, js: bool = False, spare: bool = False) -> str:
+        """A page by plain GET, or through the NAS browser once the plain client has been refused.
+
+        A 403 to the plain client is answered once through the shared browser (fetch_rendered: the same honest user
+        agent, robots.txt, crawl delay and day cache), and the host is then read through the browser for
+        general.browser_fallback.plain_recheck_days before the plain client is tried again. js=True is a page that
+        needs JavaScript and is never asked plainly.
+
+        Stop rule, in the browser too: a 429, a captcha or a challenge page blocks the host for the day at once. A 403
+        in the browser fails that page only and the page is not asked again that day; max_403_in_a_row of them in a
+        row, or max_403_per_day in one day, block the host. A blocked host raises SourceBlocked without a request.
+
+        Volume: every page asked of the host on this route is counted for the day. spare=True is a page that can
+        wait (a used car's own page, a 360 viewer check): once max_pages_per_day are read it raises BudgetSpent
+        without a request. The lists themselves are never cut, so they run first and are capped on their own."""
+        cached = self._read_cache(url)
+        if cached is not None:
+            return cached
+        self.retry_429 = False   # on this route a 429 is final, whatever the scraper's class says
+        host, today = urlsplit(url).netloc, self.run_date.isoformat()
+        state = self._host_state(host)
+        if state.get("blocked_on") == today:
+            raise SourceBlocked(f"{host} is blocked for today: {state.get('blocked_why', '')}")
+        refused_today = state.get("refused_on") == today
+        refused = list(state.get("refused", [])) if refused_today else []
+        if url in refused:
+            raise HttpBlocked(f"403 for {url} earlier today, not asked again")
+        rule = self.cfg["general"].get("browser_fallback", {})
+        pages = state.get("pages", 0) if state.get("pages_on") == today else 0
+        if spare and pages >= int(rule.get("max_pages_per_day", 259)):
+            raise BudgetSpent(f"{host}: {pages} pages read today, the day's budget, {url} is not asked")
+        self._remember(host, pages_on=today, pages=pages + 1)
+        since = state.get("browser_since")
+        if not js and (not since or (self.run_date - date.fromisoformat(since)).days >= int(rule.get("plain_recheck_days", 7))):
+            try:
+                text = self.fetch(url)
+            except FetchError as exc:
+                status = getattr(getattr(exc.__cause__, "response", None), "status_code", None)
+                if status == 429:
+                    self._block(host, f"429 for {url}")
+                if status != 403:
+                    raise
+                log.info("%s answered the plain client with a 403, read through the browser from today", host)
+                self._remember(host, browser_since=today)
+            else:
+                if is_challenge(text):
+                    self._cache_path(url).unlink(missing_ok=True)   # never serve the challenge page from the cache
+                    self._block(host, f"challenge page for {url}")
+                if since:
+                    log.info("%s answers the plain client again", host)
+                    self._remember(host, browser_since=None)
+                return text
+        try:
+            html = self.fetch_rendered(url)
+        except HttpBlocked as exc:
+            if exc.status == 429:
+                self._block(host, f"429 in the browser for {url}")
+            if exc.challenge:
+                self._block(host, f"challenge page in the browser for {url}")
+            refused.append(url)
+            row = (state.get("refused_row", 0) if refused_today else 0) + 1
+            self._remember(host, refused_on=today, refused=refused, refused_row=row)
+            if row >= int(rule.get("max_403_in_a_row", 2)) or len(refused) >= int(rule.get("max_403_per_day", 3)):
+                self._block(host, f"{len(refused)} pages refused with a 403 today, {row} in a row, the last {url}")
+            raise
+        if is_challenge(html):
+            self._cache_path(url).unlink(missing_ok=True)
+            self._block(host, f"challenge page in the browser for {url}")
+        if refused_today and state.get("refused_row"):
+            self._remember(host, refused_row=0)
+        return html
+
     @contextmanager
     def _browser_page(self):
         """A page in headless Chromium with the app's user agent, images, media and fonts not downloaded.
@@ -273,7 +402,9 @@ class BaseScraper(ABC):
     @staticmethod
     def _check_status(resp, url: str) -> None:
         if resp is not None and resp.status in (403, 429):
-            raise HttpBlocked(f"{resp.status} for {url}")
+            exc = HttpBlocked(f"{resp.status} for {url}")
+            exc.status = resp.status
+            raise exc
 
     def fetch_rendered(self, url: str, wait_selector: str | None = None, wait_ms: int = 2000,
                        check_robots: bool = True) -> str:
@@ -289,7 +420,11 @@ class BaseScraper(ABC):
         limit = self.cfg["general"].get("render_timeout_seconds", self.timeout) * 1000
         with self._browser_page() as page:
             resp = page.goto(url, timeout=limit, wait_until="domcontentloaded")
-            self._check_status(resp, url)
+            try:
+                self._check_status(resp, url)
+            except HttpBlocked as exc:   # most challenge pages are served with a 403
+                exc.challenge = any(m in page.content()[:5000].lower() for m in CHALLENGE_MARKERS)
+                raise
             if wait_selector:
                 page.wait_for_selector(wait_selector, timeout=limit)
             page.wait_for_timeout(wait_ms)

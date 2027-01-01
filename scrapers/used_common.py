@@ -15,7 +15,7 @@ from urllib.parse import urljoin
 from selectolax.parser import HTMLParser, Node
 
 from models import Drivetrain, UsedListing
-from scrapers.base import BaseScraper, ScraperUnavailable
+from scrapers.base import BaseScraper, BudgetSpent, ScraperUnavailable, SourceBlocked
 from scrapers.parse_utils import (
     clean,
     contains_any,
@@ -159,6 +159,11 @@ class UsedScraperBase(BaseScraper):
         coe_age = int(f.get("coe_term_years", 10) - f.get("min_coe_years_remaining", 0))
         self.url_params = {"price_max": f.get("price_ceiling_sgd", ""), "year_min": self.run_date.year - min(max_age, coe_age)}
         self.flag_keywords = used_cfg["filters"]["exclude_keywords"]
+        # What run() tells the pipeline besides the listings: cars on today's results pages whose own page could not
+        # be read (still listed, so never marked gone), whether a results page was missed, and the block that stopped it.
+        self.unread: list[str] = []
+        self.pages_missed = False
+        self.blocked: Optional[SourceBlocked] = None
 
     # Result pages
 
@@ -369,12 +374,15 @@ class UsedScraperBase(BaseScraper):
             url = self.search_url.format(page=page, **self.url_params)
             try:
                 page_cards = self.parse(self._get(url))
+            except SourceBlocked:
+                raise
             except Exception as exc:
                 if page == 1:
                     raise ScraperUnavailable(f"{self.name} results page failed: {exc}") from exc
                 # Motorist answers a page past the last one with 404, which just means no more pages.
-                level = logging.INFO if "404" in str(exc) else logging.WARNING
-                log.log(level, "%s page %d failed: %s", self.name, page, exc)
+                past_the_end = "404" in str(exc)
+                self.pages_missed = self.pages_missed or not past_the_end
+                log.log(logging.INFO if past_the_end else logging.WARNING, "%s page %d failed: %s", self.name, page, exc)
                 break
             if not page_cards:
                 break
@@ -399,11 +407,30 @@ class UsedScraperBase(BaseScraper):
 
         cards = [c for c in cards if worth_opening(c)]
         listings: list[UsedListing] = []
-        for card in cards[: self.max_details]:
+        todo = cards[: self.max_details]
+        waiting = False   # the day's page budget was read before the first car page: nothing to parse, no fault
+        for n, card in enumerate(todo):
             try:
-                listings.append(self.parse_detail(self._get(card["url"]), card))
+                html = self._get(card["url"])
+            except SourceBlocked as exc:   # no more requests today: keep what was read, the rest stay as they were
+                self.blocked = exc
+                self.unread += [c["listing_id"] for c in todo[n:]]
+                break
+            except BudgetSpent as exc:     # our own daily page budget: the rest wait for tomorrow
+                waiting = n == 0
+                self.unread += [c["listing_id"] for c in todo[n:]]
+                log.info("%s: %d car pages not opened today: %s", self.name, len(todo) - n, exc)
+                break
             except Exception as exc:
+                self.unread.append(card["listing_id"])
                 log.warning("%s detail %s failed: %s", self.name, card["url"], exc)
-        if not listings:
+                continue
+            try:
+                listings.append(self.parse_detail(html, card))
+            except Exception as exc:   # sold, or a page the parser cannot read: not a failed fetch
+                log.warning("%s detail %s failed: %s", self.name, card["url"], exc)
+        if not listings and self.blocked:
+            raise self.blocked
+        if not listings and not waiting:
             raise ScraperUnavailable(f"{self.name}: every detail page failed to parse")
         return listings

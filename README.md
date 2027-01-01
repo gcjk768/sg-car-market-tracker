@@ -37,7 +37,7 @@ Buying a car in Singapore means tracking a COE price that moves every two weeks,
 
 | Decision | Trade off and where it lives |
 |---|---|
-| **Polite scraping by construction.** Every fetch goes through one base class that checks `robots.txt`, honours a site's `Crawl-delay` when it is longer than our own 2 s per domain gap, retries with exponential backoff, and caches each page per day. | A full run takes about an hour because Sgcarmart asks for 30 s between requests. Accepted: slow and allowed beats fast and blocked. `scrapers/base.py` |
+| **Polite scraping by construction.** Every fetch goes through one base class that checks `robots.txt`, honours a site's `Crawl-delay` when it is longer than our own 2 s per domain gap, retries with exponential backoff, and caches each page per day. | A full run takes about two and a half hours because Sgcarmart asks for 30 s between requests (at most 259 of its pages a day). Accepted: slow and allowed beats fast and blocked. `scrapers/base.py` |
 | **Label based parsers instead of CSS selectors.** Fields are found by their visible labels ("Mileage", "COE", "OMV") and number patterns. | Survives most cosmetic redesigns. Structural changes still break it, so every parser has a saved HTML fixture and a test. `scrapers/parse_utils.py`, `fixtures/` |
 | **LLM as a bounded fallback, not a dependency.** When a listing page loses required fields, the page text goes to `claude -p` with no tools, no session, trimmed input and a hard cap of 20 calls per run. | Keeps the data flowing through a layout change while the parser is fixed. If the CLI is missing or fails, the run carries on without it. `ai.py`, `config.yaml` `ai` |
 | **Idempotent reruns.** Upserts into SQLite and a daily page cache under `data/cache/YYYY-MM-DD/`. The site data is written atomically (temp file, then rename). | A crash or manual rerun on the same day never duplicates rows, and nginx never serves a half written file. `--force` ignores the cache. `db.py`, `website.py` |
@@ -47,7 +47,7 @@ Buying a car in Singapore means tracking a COE price that moves every two weeks,
 ## How it works
 
 1. **Trigger.** `scheduler.py` runs `main.py` daily at `general.schedule_time` (08:00 SGT) as a supervised child process, with retries and self repair (see "Staying up without anyone watching"). On COE result days it also starts `coe_watch.py`, and a few times a day `news_watch.py`.
-2. **Fetch.** Scrapers pull from Motorist, Sgcarmart, the brands' own websites and LTA through `BaseScraper` (httpx, or Playwright Chromium for rendered pages), with robots.txt checks, throttling, retries and the daily cache.
+2. **Fetch.** Scrapers pull from Motorist, Sgcarmart, the brands' own websites and LTA through `BaseScraper` (httpx, or Playwright Chromium for rendered pages and for a site that refuses httpx, which Sgcarmart has done since 12 December 2026), with robots.txt checks, throttling, retries and the daily cache.
 3. **Parse.** Label based parsers turn pages into pydantic models (`models.py`). Missing required fields optionally go to the Claude CLI fallback.
 4. **Store.** `pipeline.py` runs the scrapers and `db.py` upserts COE results, new EV and new car prices, official prices, used listings with price history, and fuel prices into `data/cars.db`, and marks listings that disappeared. The run's health (which sections failed) goes into the database for the scheduler.
 5. **Filter and cost.** `filters.py` applies the hard filters (price ceiling, mileage per year, owners, COE years left, flag words) and ranks by brand sales, then value. `costs.py` computes road tax, depreciation, PARF, energy, insurance band, deposit and instalment. `insights.py` adds deal verdicts and red flags.
@@ -181,7 +181,7 @@ On the NAS, self repair tries these steps on its own after a second failed run. 
 * **Carro is switched off.** Its fuel filter stopped filtering in 2026 and listings now sit in escaped page JSON. The old parser and fixtures remain; the search URLs are commented out in `config.yaml` until the JSON parser is written.
 * **Cnergy no longer publishes prices online.** The run logs it instead of reporting a daily failure. Pump prices come from Motorist's grade board.
 * **Parsers need upkeep.** Many fixtures were first written by hand before the sites could be reached. COE, Motorist and the Sgcarmart used and new EV parsers have since been reworked against live pages, but expect periodic parser maintenance as sites change.
-* **Slow by design.** Sgcarmart's 30 s Crawl-delay makes a full run take one to two hours. Move `schedule_time` earlier if the site updates too late.
+* **Slow by design.** Sgcarmart's 30 s Crawl-delay makes a full run take about two and a half hours. Move `schedule_time` earlier if the site updates too late.
 * **New EV range is estimated** as battery kWh times km per kWh. Claimed WLTP figures can be added in `config.yaml`.
 * **Insurance bands are indicative**, and tender dates shifted by public holidays are not modelled.
 * **Without a Claude CLI login** every run spends its 20 call budget on failures. Sign in or set `ai.enabled: false`.

@@ -3,7 +3,8 @@
 Sgcarmart's new car listing (`sources.sgcarmart_new_listing`) is a React page whose server payload
 carries `defaultSearchList`: 15 models per page with every variant's price, power, fuel economy and
 transmission. `?page=N` on the search URL pages server side (checked 2026-10-17), so the whole list is
-about 38 pages at the site's 30 second crawl delay, once a day, cached. No model page is opened. The
+about 38 pages at the site's 30 second crawl delay, once a day, cached. The page count is the payload's
+`lastPageNum` (checked 2027-01-01, through the browser). No model page is opened. The
 electric models are here too, but the EV scraper's model pages carry range and battery, so the site
 prefers those.
 
@@ -24,13 +25,14 @@ from datetime import date, datetime
 from typing import Any, Optional
 
 from models import NewCarVariant
-from scrapers.base import BaseScraper, ScraperUnavailable
+from scrapers.base import BaseScraper, ScraperUnavailable, SourceBlocked
 from scrapers.used_common import is_commercial_model
 
 log = logging.getLogger(__name__)
 
 CHUNK = re.compile(r'self\.__next_f\.push\(\[1,"(.*?)"\]\)</script>', re.S)
 PAGES = re.compile(r">\s*\d+\s*(?:<!-- -->)?\s*of\s*(?:<!-- -->)?\s*(\d+)\s*<")
+LAST_PAGE = re.compile(r'\\?"lastPageNum\\?":\s*(\d+)')   # in the React payload, quotes escaped
 LITRES = re.compile(r"(?<![\d.])(\d\.\d)(?![\d.])")
 GOODS = re.compile(r"\b(van|truck|lorry|bus|minibus|pick[- ]?up|cargo|chassis|tipper|prime mover|tractor|coach)\b", re.I)
 
@@ -102,7 +104,9 @@ def _json_array(text: str, k: int) -> list[dict[str, Any]]:
 
 
 def parse_total_pages(html: str) -> int:
-    m = PAGES.search(html)
+    """Pages in the listing: lastPageNum from the React payload, else the "1 of 38" pager text. The page as the
+    browser draws it has no pager text, so the scrape stopped after page 1 (23 of 613 variants, December 2026)."""
+    m = LAST_PAGE.search(html) or PAGES.search(html)
     return int(m.group(1)) if m else 1
 
 
@@ -198,7 +202,7 @@ class SgcarmartNewCarScraper(BaseScraper):
         return out
 
     def run(self) -> list[NewCarVariant]:
-        first = self.fetch(self.url.format(page=1))
+        first = self.fetch_or_render(self.url.format(page=1))
         models = parse_search_list(first)
         if not models:
             raise ScraperUnavailable("sgcarmart new car listing: no search list in the page, layout may have changed")
@@ -206,14 +210,16 @@ class SgcarmartNewCarScraper(BaseScraper):
         pages = min(parse_total_pages(first), int(self.ncfg.get("max_pages", 45)))
         for page in range(2, pages + 1):
             try:
-                models.extend(parse_search_list(self.fetch(self.url.format(page=page))))
+                models.extend(parse_search_list(self.fetch_or_render(self.url.format(page=page))))
+            except SourceBlocked:     # the site stopped us: no half list, the site keeps the last full one
+                raise
             except Exception as exc:  # one bad page never loses the rest, and holds its places in the ranking
                 log.warning("new car listing page %d failed: %s", page, exc)
                 models.append({"gap": per_page})
         best: dict[Any, tuple[str, int]] = {}
         if self.cfg["sources"].get("sgcarmart_best_sellers"):
             try:
-                best = parse_best_sellers(self.fetch(self.cfg["sources"]["sgcarmart_best_sellers"]))
+                best = parse_best_sellers(self.fetch_or_render(self.cfg["sources"]["sgcarmart_best_sellers"]))
             except Exception as exc:
                 log.warning("best seller lists unavailable: %s", exc)
         out = self.variants(models, best)

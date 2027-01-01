@@ -481,6 +481,30 @@ def bikes_block(bikes: dict[str, Any], cfg: dict[str, Any], today: date) -> dict
     return {"classes": classes, "brands": brands, "months": list(months), "filters": m["filters"], "financing": fin}
 
 
+LIST_LABELS = {"new_ev": "New EV prices", "new_cars": "New car list", "coe": "COE results", "official": "Brand price lists",
+               "best selling used": "Used car sales ranks", "best selling EV": "EV sales ranks"}
+
+
+def freshness(db: Database, price_lists: dict[str, Optional[date]]) -> dict[str, Any]:
+    """What the last daily run could not read and the day each list on the page is from. `stale` is what the page
+    shows in place of "Updated ...": one entry per list the run missed, with the day that list was last read."""
+    health = json.loads(db.get_state("last_run_health") or "{}")
+    unavailable, blocked = health.get("unavailable") or {}, health.get("blocked") or {}
+    dates = {k: d.isoformat() if d else None for k, d in price_lists.items()}
+    for r in db.conn.execute("SELECT source, MAX(last_seen) AS d FROM used_listings GROUP BY source"):
+        dates[f"used {r['source']}"] = r["d"]
+    stale: dict[str, dict[str, Any]] = {}
+    for key in sorted(unavailable):
+        words = key.split()
+        if words[0] == "used" and len(words) == 3:   # "used sgcarmart ev" and "used sgcarmart ice" are one list on the page
+            label, on = f"{words[1].capitalize()} used cars", dates.get(f"used {words[1]}")
+        else:
+            label, on = LIST_LABELS.get(key, key), dates.get(key)
+        entry = stale.setdefault(label, {"list": label, "on": on, "blocked": False})
+        entry["blocked"] = entry["blocked"] or key in blocked
+    return {"checked_on": health.get("date"), "unavailable": unavailable, "list_dates": dates, "stale": list(stale.values())}
+
+
 def build(cfg: dict[str, Any], db: Database, today: date, user_agent: str, force: bool = False) -> dict[str, Any]:
     """Everything the website shows, as plain JSON types. Scrapers are only used for the LTA tables and
     SGBikemart, which come from the day's cache after a daily run."""
@@ -498,14 +522,15 @@ def build(cfg: dict[str, Any], db: Database, today: date, user_agent: str, force
     coe = coe_block(db, cfg, today, int(site_cfg.get("coe_history_tenders", 12)))
     forecasts = {r["cat"]: r["forecast"] for r in coe.get("rows", []) if r.get("forecast")}
 
-    stored = db.new_ev_on(today)
-    if not stored:  # the site also builds on a day with no run yet: show the last price list
-        row = db.conn.execute("SELECT MAX(scraped_on) AS d FROM new_ev_prices").fetchone()
-        stored = db.new_ev_on(date.fromisoformat(row["d"])) if row and row["d"] else []
+    # Today's price list, else the last one stored: the site also builds on a day with no run yet, and on a day
+    # Sgcarmart could not be read (freshness() tells the page which day each list is from).
+    row = db.conn.execute("SELECT MAX(scraped_on) AS d FROM new_ev_prices WHERE scraped_on <= ?", (today.isoformat(),)).fetchone()
+    ev_day = date.fromisoformat(row["d"]) if row and row["d"] else None
+    stored = db.new_ev_on(ev_day) if ev_day else []
     ndate = db.latest_new_cars_date()
     cars = sorted(db.new_cars_on(ndate) if ndate else [], key=lambda v: (v.make.lower(), v.model.lower(), v.price_with_coe))
     # Official prices first: a matched variant's price becomes the brand's own, before any cost is worked out.
-    official_rows = db.latest_official(int(cfg.get("official", {}).get("max_age_days", 14)))
+    official_rows = db.latest_official(int(cfg.get("official", {}).get("max_age_days", 14)), today)
     premiums = {r["cat"]: r["premium"] for r in coe.get("rows", [])}
     cat_of = lambda v: (v.coe_category.value if getattr(v, "coe_category", None) else
                         coe_cat_for(v, cfg) if isinstance(v, NewCarVariant) else None)
@@ -574,6 +599,7 @@ def build(cfg: dict[str, Any], db: Database, today: date, user_agent: str, force
     yesterday = today - timedelta(days=1)
     return {
         "generated_at": datetime.now().isoformat(timespec="seconds"), "run_date": today.isoformat(),
+        **freshness(db, {"new_ev": ev_day, "new_cars": ndate}),
         "stats": {
             "new_ev_variants": len(ev_cards), "new_ev_brands": len({c["make"] for c in ev_cards}),
             "official_matched": len(official_info), "official_brands": len({r["make"] for r in official_rows}),

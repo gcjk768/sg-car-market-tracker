@@ -56,3 +56,21 @@ def test_scrape_reads_media_index_then_pdf():
 
     rows = byd.scrape(Fake())
     assert len(rows) == 17 and {r.source_url for r in rows} == {PDF}
+
+
+def test_the_december_2026_list_with_petrol_and_electric_figures():
+    """Valid 28 December 2026 to 13 January 2027: a DM-i column prints a petrol and an electric figure (one of them
+    with a typo), and names are run together (SEALION6, SEAL6). Prices checked by eye against the list."""
+    rows = byd.parse((FIX / "byd_price_list_28-Dec-13-Jan.txt").read_text(encoding="utf-8"), "u")
+    assert len(rows) == 16
+    assert [(r.model, r.variant, r.price) for r in rows if "Cat B" in r.variant] == [
+        ("Seal", "2025, Cat B, 16.6 kWh/100km", 196888),
+        ("Sealion 7 Extended Range", "Cat B, 19.3 kWh/100km", 199888),
+        ("Sealion 7 Extended Range", "Cat B, 21.9 kWh/100km", 226388),
+        ("Sealion 6 DM-i", "Cat B, 0.9 L/100km", 177388),
+        ("Seal 6 DM-i Touring", "Cat B, 2.5 L/100km", 164388),
+        ("Seal 6 DM-i", "Cat B, 2.4 L/100km", 160388),
+        ("Seal 6 DM-i", "Cat B, 1.5 L/100km", 168388),
+        ("Seal 7 DM-i", "Cat B, 0.6 L/100km", 179388),
+    ]
+    assert {r.model for r in rows if "Cat A" in r.variant} >= {"Seal 6 EV", "Atto 1", "M6"}

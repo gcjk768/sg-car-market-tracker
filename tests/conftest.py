@@ -13,6 +13,9 @@ def no_real_env(monkeypatch):
     monkeypatch.setattr("settings.load_dotenv", lambda *a, **k: None)
     # The container sets VAULT_DIR to the live Obsidian vault; tests (run by heal.py there) must not write to it.
     monkeypatch.delenv("VAULT_DIR", raising=False)
+    # The container also points at the shared NAS browser. It cannot reach a test's local web server (the end to end
+    # test failed there, and with it every self repair's test gate), and no test may load a real site through it.
+    monkeypatch.delenv("PLAYWRIGHT_WS_URL", raising=False)
     # The schedule PDF is fetched once per process in production; tests use the rule unless they load a schedule themselves.
     monkeypatch.setattr("scrapers.coe.ensure_schedule", lambda *a, **k: None)
     monkeypatch.setattr("pipeline.ensure_schedule", lambda *a, **k: None, raising=False)

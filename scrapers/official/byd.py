@@ -27,7 +27,9 @@ PACKAGES = ("Savers", "Base", "Excite")   # row order under the list price, as t
 _PRICE_ROW = re.compile(r"\s*(?:\$[\d,]+\s*)+")
 _PRICE = re.compile(r"\$([\d,]+)")
 _NAME = re.compile(r"(?:\d{4}\s+)?BYD\b.*?(?=\s{3,}(?:\d{4}\s+)?BYD\b|\s*$)")   # one model name per match
-_FIGURE = re.compile(r"(\d+(?:\.\d+)?)\s*(kWh|L)\s*/\s*100km(?:\s*\((\w+)\))?")
+# A DM-i column prints "Petrol: 0.9l/100km | Electric: 18.8kWh/100km" since December 2026: one figure, the petrol one
+_FIGURE = re.compile(r"(?:Petrol:\s*)?(\d+(?:\.\d+)?)\s*(kWh|[Ll])\s*/\s*100km"
+                     r"(?:\s*\|\s*Electric:\s*[\d.]+\s*k?Wh\s*/\s*100km)?(?:\s*\((\w+)\))?")
 _EXTRA = re.compile(r"\b(?!VES)[A-Z]{3,}(?: [A-Z]{3,})*\b")   # words like EXTENDED RANGE under a model name
 _VALID = re.compile(r"Valid from (.+?\d{4}, \d+[AP]M)")
 
@@ -50,7 +52,8 @@ def _nearest(x: float, spans: list[tuple[float, object]]):
 
 def _model(name: str) -> tuple[str, str]:
     """(model, model year) from a printed name: '2025 BYD SEAL' is ('Seal', '2025')."""
-    words = re.sub(r"(\d)([A-Za-z]{2,})", r"\1 \2", " ".join(name.split())).split()
+    name = re.sub(r"(\d)([A-Za-z]{2,})", r"\1 \2", " ".join(name.split()))
+    words = re.sub(r"([A-Za-z]{3,})(\d)", r"\1 \2", name).split()   # printed SEALION6 and SEAL6 too
     words = [w.capitalize() if w.isalpha() and len(w) > 2 else w for w in words if w != "BYD"]
     year = [w for w in words if re.fullmatch(r"\d{4}", w)]
     return " ".join(w for w in words if w not in year), (year[0] if year else "")
@@ -90,7 +93,7 @@ def parse(text: str, source_url: str = "") -> list[OfficialPrice]:
                 raise ValueError(f"BYD Cat {cat.group(1)} column {i + 1} has no figure of its own")
             used.add(id(fig))
             model, year = _model(_nearest(x, names))
-            parts = [year, fig and fig.group(3), f"Cat {cat.group(1)}", fig and f"{fig.group(1)} {fig.group(2)}/100km"]
+            parts = [year, fig and fig.group(3), f"Cat {cat.group(1)}", fig and f"{fig.group(1)} {fig.group(2).replace('l', 'L')}/100km"]
             nums = [int(c[i][1].group(1).replace(",", "")) for c in cols]
             # Excite prints the pre discount price above the price paid: the lower of the two is what a buyer pays
             packages = {"Savers": nums[1], "Base": nums[2], "Excite": min(nums[3], nums[4])}

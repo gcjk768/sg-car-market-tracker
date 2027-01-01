@@ -2,11 +2,13 @@
 
 Examples:
   python main.py                           scrape everything, store it and rebuild the site data
-  python main.py --dry-run                 scrape and record the run's health, leave the site alone
+  python main.py --dry-run                 scrape into a copy of the database (data/cars.dry-run.db) and record the
+                                           run's health there; the live database and the site are left alone
   python main.py --section coe --dry-run   only the COE scrape
   python main.py --force                   ignore the page cache
 
-Exit codes: 0 success, 2 the site data could not be written.
+Exit codes: 0 success, 2 the site data could not be written. The runs table says ok only when every section was
+read: partial when one was unavailable, blocked when a site itself stopped the run (a 429, a captcha, repeated 403s).
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ from pathlib import Path
 
 import vault
 import website
-from db import Database
+from db import Database, dry_run_copy
 from pipeline import Pipeline
 from settings import load_config, user_agent
 
@@ -44,7 +46,7 @@ def setup_logging(log_dir: Path, max_mb: float = 5, backups: int = 5, filename: 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Singapore car market daily scrape for the website")
-    p.add_argument("--dry-run", action="store_true", help="scrape and record the run's health, do not write the site data")
+    p.add_argument("--dry-run", action="store_true", help="scrape into a copy of the database, do not write the site data")
     p.add_argument("--section", choices=SECTIONS, default="all", help="limit the run to one group of scrapers")
     p.add_argument("--force", action="store_true", help="ignore the page cache")
     p.add_argument("--config", default=None, help="path to an alternative config.yaml")
@@ -58,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(Path(cfg["general"]["log_dir"]), res.get("log_max_mb", 5), res.get("log_backups", 5))
     log = logging.getLogger("main")
     run_date = date.today()
-    db = Database(cfg["general"]["db_path"])
+    db = Database(dry_run_copy(cfg["general"]["db_path"]) if args.dry_run else cfg["general"]["db_path"])
     try:
         db.start_run(run_date)
         vault.event("▶️", "run started", f"section {args.section}" + (", dry run" if args.dry_run else ""))
@@ -67,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         # Read by scheduler.py and heal.py to decide on a retry or a self repair.
         db.set_state("last_run_health", json.dumps({
             "date": run_date.isoformat(), "section": args.section, "dry_run": args.dry_run,
-            "unavailable": pipe.unavailable,
+            "unavailable": pipe.unavailable, "blocked": pipe.blocked,
         }))
         failed = ", ".join(sorted(pipe.unavailable))
         if failed:
@@ -81,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
             db.finish_run(run_date, "site-failed")
             vault.event("🚨", "run finished", "site data not written" + (f"; unavailable: {failed}" if failed else ""))
             return 2
-        db.finish_run(run_date, "ok")
+        db.finish_run(run_date, "blocked" if pipe.blocked else "partial" if failed else "ok", failed or None)
         vault.event("✅", "run finished", "site data written" + (f"; unavailable: {failed}" if failed else ""))
         return 0
     finally:

@@ -47,13 +47,13 @@ class Harness:
         self.spawned.append((script, proc))
         return proc
 
-    def health(self, unavailable):
+    def health(self, unavailable, blocked=None):
         db = Database(self.root / "data" / "cars.db")
-        db.set_state("last_run_health", json.dumps({"unavailable": unavailable}))
+        db.set_state("last_run_health", json.dumps({"unavailable": unavailable, "blocked": blocked or {}}))
         db.close()
 
-    def finish(self, code, unavailable=None):
-        self.health(unavailable or {})
+    def finish(self, code, unavailable=None, blocked=None):
+        self.health(unavailable or {}, blocked)
         self.spawned[-1][1].code = code
         self.sup.tick()
 
@@ -134,11 +134,68 @@ def test_hung_run_is_stopped_at_its_time_limit(cfg, tmp_path, monkeypatch):
     h = Harness(cfg, tmp_path)
     h.at(8)
     h.health({})
-    h.at(10, 59)
+    h.at(11, 59)
     assert not h.spawned[0][1].killed
-    h.at(11, 1)  # max_run_minutes is 180
+    h.at(12, 1)  # max_run_minutes is 240
     assert h.spawned[0][1].killed
     assert h.sup.retry_at is not None
+
+
+def test_a_blocked_source_is_not_crawled_again_or_repaired_and_alerts_once(cfg, tmp_path):
+    h = Harness(cfg, tmp_path)
+    h.at(8)
+    block = {"new_ev": "www.sgcarmart.com blocked the scrape: 429 in the browser", "used sgcarmart ev": "blocked"}
+    h.finish(0, block, blocked=block)                        # the site itself said stop
+    h.at(12)
+    assert h.scripts == ["main.py"] and h.sup.retry_at is None   # no retry crawl, no self repair
+    assert len(h.alerts) == 1 and "blocked: new_ev, used sgcarmart ev" in h.alerts[0]
+    assert h.alerts[0].startswith("A site blocked the daily run and nothing was asked again")
+
+
+def test_a_code_fault_beside_a_block_is_retried_and_only_the_fault_goes_to_repair(cfg, tmp_path):
+    block = {"new_ev": "www.sgcarmart.com blocked the scrape: 429 in the browser"}
+    both = {**block, "coe": "no COE table found"}
+    assert heal.repairable({"unavailable": both, "blocked": block}) == {"coe": "no COE table found"}
+    assert heal.repairable({"unavailable": {"coe": "x"}}) == {"coe": "x"} and heal.repairable({}) == {}
+    h = Harness(cfg, tmp_path)
+    h.at(8)
+    h.finish(0, both, blocked=block)
+    h.at(9, 1)
+    assert h.scripts == ["main.py", "main.py"]               # the retry is for coe: a blocked host gets no request in it
+    h.finish(0, both, blocked=block)
+    assert h.scripts[-1] == "heal.py"
+
+
+def test_a_finished_run_is_not_crawled_again_after_a_restart(cfg, tmp_path):
+    for status, again in (("ok", False), ("partial", False), ("blocked", False), ("started", True), ("site-failed", True)):
+        h = Harness(cfg, tmp_path / status)
+        db = Database(tmp_path / status / "data" / "cars.db")
+        db.start_run(date(2026, 9, 30))
+        if status != "started":
+            db.finish_run(date(2026, 9, 30), status)
+        db.close()
+        h.now = datetime(2026, 9, 30, 9, 30, tzinfo=SG)
+        h.sup.catch_up(run_on_start=False)
+        assert (h.scripts == ["main.py"]) is again, status
+
+
+def test_a_dry_runs_health_is_read_from_its_copy_of_the_database(cfg, tmp_path):
+    from db import dry_run_copy
+
+    cfg["general"]["db_path"] = "data/cars.db"
+    live = tmp_path / "data" / "cars.db"
+    db = Database(live)
+    db.set_state("last_run_health", json.dumps({"unavailable": {"coe": "the real run"}}))
+    db.close()
+    copy = Database(dry_run_copy(live))                      # what `python main.py --dry-run` opens
+    assert json.loads(copy.get_state("last_run_health"))["unavailable"] == {"coe": "the real run"}   # it starts from the live data
+    copy.set_state("last_run_health", json.dumps({"unavailable": {"new_ev": "the dry run"}}))
+    copy.close()
+    assert heal.read_health(cfg, tmp_path)["unavailable"] == {"coe": "the real run"}
+    assert heal.read_health(cfg, tmp_path, dry_run=True)["unavailable"] == {"new_ev": "the dry run"}
+    again = Database(dry_run_copy(live))                     # and the next dry run starts from the live data again
+    assert json.loads(again.get_state("last_run_health"))["unavailable"] == {"coe": "the real run"}
+    again.close()
 
 
 def test_default_alert_goes_to_the_vault_and_last_alert(cfg, tmp_path, monkeypatch):

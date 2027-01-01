@@ -161,6 +161,25 @@ CREATE TABLE IF NOT EXISTS new_car_prices (
 """
 
 
+def dry_run_copy(path: Path | str, refresh: bool = True) -> Path:
+    """Where a dry run keeps its database (cars.dry-run.db beside the live one), refreshed from the live one first.
+
+    `python main.py --dry-run`, which heal.py runs to check a repair, used to write the live database: in December
+    2026 its half read price lists became the newest lists on the site and 62 cars were marked gone by mistake."""
+    path = Path(path)
+    copy = path.with_name(f"{path.stem}.dry-run{path.suffix}")
+    if refresh:
+        copy.unlink(missing_ok=True)
+        if path.exists():
+            src, dst = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True), sqlite3.connect(copy)
+            try:
+                src.backup(dst)
+            finally:
+                src.close()
+                dst.close()
+    return copy
+
+
 def _iso(value) -> Optional[str]:
     if value is None:
         return None
@@ -317,6 +336,13 @@ class Database:
                 n += 1
         return n
 
+    def last_list(self, table: str, before: date) -> tuple[int, Optional[str]]:
+        """(rows, day) of the newest day stored in a price list table before `before`, or (0, None)."""
+        assert table in ("new_ev_prices", "new_car_prices")
+        row = self.conn.execute(f"SELECT scraped_on AS d, COUNT(*) AS n FROM {table} WHERE scraped_on < ?"
+                                " GROUP BY scraped_on ORDER BY scraped_on DESC LIMIT 1", (before.isoformat(),)).fetchone()
+        return (row["n"], row["d"]) if row else (0, None)
+
     def new_ev_on(self, scraped_on: date) -> list[NewEvVariant]:
         rows = self.conn.execute(
             "SELECT * FROM new_ev_prices WHERE scraped_on = ?", (scraped_on.isoformat(),)
@@ -344,11 +370,13 @@ class Database:
                 n += 1
         return n
 
-    def latest_official(self, max_age_days: int = 14) -> list[dict[str, Any]]:
-        """Each make's most recent rows, if no older than max_age_days, so one bad day does not lose a brand."""
+    def latest_official(self, max_age_days: int = 14, today: date | None = None) -> list[dict[str, Any]]:
+        """Each make's most recent rows, if no older than max_age_days on `today` (the day the site is built for), so
+        one bad day does not lose a brand."""
+        today = today or date.today()
         out = []
         for m in self.conn.execute("SELECT make, MAX(scraped_on) AS d FROM official_prices GROUP BY make").fetchall():
-            if (date.today() - date.fromisoformat(m["d"])).days > max_age_days:
+            if (today - date.fromisoformat(m["d"])).days > max_age_days:
                 continue
             for r in self.conn.execute("SELECT * FROM official_prices WHERE make = ? AND scraped_on = ?", (m["make"], m["d"])).fetchall():
                 d = dict(r)
@@ -486,6 +514,13 @@ class Database:
                     (l.source, l.listing_id, seen_on.isoformat(), l.price),
                 )
         return stats
+
+    def seen_today(self, source: str, listing_ids: Iterable[str], seen_on: date) -> None:
+        """Active listings that are on the site's results pages today but whose own page could not be read: still
+        listed, so mark_gone must leave them. Their details stay as last read."""
+        with self.tx() as c:
+            c.executemany("UPDATE used_listings SET last_seen = ? WHERE source = ? AND listing_id = ? AND status = 'active'",
+                          [(seen_on.isoformat(), source, i) for i in listing_ids])
 
     def mark_gone(self, source: str, seen_on: date) -> int:
         """Mark listings from a source that were not seen today as gone. Returns how many changed."""
