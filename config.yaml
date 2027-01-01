@@ -95,8 +95,6 @@ self_heal:
 # whole word. A car that is not sold here yet has a page with no price; its first price is the news that it has
 # arrived. After an edit: python wanted.py (wanted.py).
 wanted:
-  - name: Denza D9
-    match: [denza, d9]
   - name: Denza Z9 GT       # not on Denza Singapore's site or Sgcarmart on 2027-01-01
     match: [denza, z9, gt]   # "gt" keeps the Z9 saloon, another car, off this page
 
@@ -144,7 +142,8 @@ news:
   interval_minutes: 180
   window: ["08:00", "22:00"]
   keywords: [coe, quota, certificate of entitlement, parf, arf, additional registration fee, ves, eeai, vehicular emissions,
-             electric vehicle, electric vehicles, road tax, erp, electronic road pricing, vehicle quota system]
+             electric vehicle, electric vehicles, road tax, erp, electronic road pricing, vehicle quota system,
+             z9 gt, z9gt]   # the last two: a car on the wanted list that is not sold here yet (its launch is the news)
   # court and enforcement stories mention ARF and duty but are not rule changes
   exclude: [jail, prison, sentenced, convicted, fined, enforcement blitz]
   verified_on: "2026-10-17"
