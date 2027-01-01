@@ -5,6 +5,7 @@ updated: 2027-01-01
 # Changelog
 
 ## 2027-01-01
+* fix: **old page copies are no longer served** (`site/nginx.conf`). Fifteen `site/index.html.bak-*` files answered 200. They are now in `backup-site-20270101/site/`, and any path with `.bak` in it gets a 404 with no log line. No key or private data was in them.
 * fix: the Sgcarmart hunt works again. Since 2026-12-12 every plain request got a 403, so the new EV, new car and used car lists stood still while the run said "ok". `scrapers/base.py` `fetch_or_render`: plain GET, and after a 403 the shared NAS Playwright browser with the same user agent, robots.txt, 30 s crawl delay and day cache. The host is remembered in `data/cache/source_state.json` and the plain client is tried again every 7 days. Stop rule, in the browser too: a 429, a captcha or a challenge page blocks the host for the day; a single 403 fails that page; two in a row or three in a day block the host. Settings: `config.yaml` `general.browser_fallback`.
 * fix: page volume stays at what the plain client read (`max_pages_per_day` 259). The two price lists run first and are never cut; used car pages and 360 viewer checks use what is left and wait for the next day.
 * fix: `scrapers/new_cars.py` counts pages from the payload's `lastPageNum`. The page drawn by the browser has no "1 of 38" text, so the scrape stopped after page 1 (23 of 613 variants).
