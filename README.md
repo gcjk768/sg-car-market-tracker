@@ -141,6 +141,7 @@ main.py, scheduler.py       CLI entry point and the supervisor used in the conta
 heal.py                     self repair through claude -p, kept only when safe and working
 pipeline.py                 runs the scrapers of a section and stores the results
 website.py, site/           builds data/site/data.json, and the page that shows it
+wanted.py                   one small page per car on the wish list, with its price as a schema.org offer
 coe_watch.py, news_watch.py COE result day site update, LTA news for the site
 filters.py, costs.py        used car filters and ranking, cost of ownership engine
 insights.py, official.py    deal verdicts and red flags, brand website prices

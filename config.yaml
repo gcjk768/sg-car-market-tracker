@@ -88,6 +88,18 @@ self_heal:
   ignore_unavailable: []
   verified_on: "2026-09-30"
 
+# Cars I am thinking of buying. After every site build the tracker writes one small page per car to
+# data/site/wanted/<slug>.html (served at /live/wanted/<slug>.html) with the lowest current list price as a
+# schema.org offer, so a price watcher reads it like a shop page: the watch hunter's price_watch list sends the
+# Telegram card, this app sends nothing. match: every word must be in the car's name on the new car lists, as a
+# whole word. A car that is not sold here yet has a page with no price; its first price is the news that it has
+# arrived. After an edit: python wanted.py (wanted.py).
+wanted:
+  - name: Denza D9
+    match: [denza, d9]
+  - name: Denza Z9 GT       # not on Denza Singapore's site or Sgcarmart on 2027-01-01
+    match: [denza, z9, gt]   # "gt" keeps the Z9 saloon, another car, off this page
+
 # Website (site/index.html served by the car-site nginx container on port 8786), the tracker's only output.
 # main.py rewrites the data file after every daily run and coe_watch.py on COE result days; `python website.py`
 # rebuilds it from the database and the day's cache.

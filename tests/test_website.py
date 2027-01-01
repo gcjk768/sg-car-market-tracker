@@ -112,6 +112,7 @@ def test_write_is_atomic_and_publish_never_raises(cfg, tmp_path, offline, monkey
     assert json.loads(out.read_text(encoding="utf-8"))["a"] == 1 and not out.with_suffix(".tmp").exists()
     cfg["site"]["output"] = str(out)
     assert site.publish(cfg, _db(tmp_path), TODAY, "ua") == out
+    assert (out.parent / "wanted" / "denza-d9.html").exists()   # one page per car in config `wanted`, on every publish
     monkeypatch.setattr(site, "build", lambda *a, **k: 1 / 0)
     assert site.publish(cfg, _db(tmp_path), TODAY, "ua") is None   # logged, the report goes on
 

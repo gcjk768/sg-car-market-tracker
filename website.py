@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 import costs
 import insights
 import official
+import wanted
 from coe_forecast import bidding_window, forecast
 from db import Database
 from filters import brand_rank, reject_reason, shortlist
@@ -656,6 +657,10 @@ def publish(cfg: dict[str, Any], db: Database, today: date, user_agent: str, for
         data = build(cfg, db, today, user_agent, force)
         out = write(data, cfg.get("site", {}).get("output", DEFAULT_OUTPUT))
         log.info("site data written to %s: %d new EVs, %d used listings", out, len(data["new_evs"]), len(data["used"]))
+        try:   # the wanted pages ride on the same data; a fault there must not cost the site its data file
+            wanted.write(data, cfg.get("wanted") or [], out.parent / "wanted")
+        except Exception as exc:
+            log.error("wanted pages not written: %s", exc, exc_info=True)
         return out
     except Exception as exc:
         log.error("site data not written: %s", exc, exc_info=True)
