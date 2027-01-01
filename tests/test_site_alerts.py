@@ -1,4 +1,4 @@
-"""The website's watchlist and "since your last visit" logic, run in node from the alerts block of site/index.html."""
+"""The website's watchlist and "since your last visit" logic, run in node from the alerts block of site/app.js."""
 import json
 import re
 import shutil
@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 NODE = shutil.which("node")
-PAGE = (Path(__file__).parent.parent / "site" / "index.html").read_text(encoding="utf-8")
+SITE = Path(__file__).parent.parent / "site"
+PAGE = "".join((SITE / f).read_text(encoding="utf-8") for f in ("index.html", "app.js"))
 BLOCK = re.search(r"/\* alerts:begin.*?/\* alerts:end \*/", PAGE, re.S)
 MONEY = re.search(r"^const money = .*$", PAGE, re.M)     # pchip in the block formats with the page's money()
 

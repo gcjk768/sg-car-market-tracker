@@ -326,5 +326,5 @@ def test_site_shows_the_news_source_and_old_items_are_lta(tmp_path, cfg, monkeyp
     monkeypatch.setattr(website, "scrape_motorbikes", lambda *a, **k: {"used": {}, "brands": None})
     assert [n["source"] for n in website.build(cfg, db, date(2026, 10, 17), "ua")["news"]] == ["The Straits Times", "LTA"]
     db.close()
-    page = (FIX.parent / "site" / "index.html").read_text(encoding="utf-8")
+    page = (FIX.parent / "site" / "app.js").read_text(encoding="utf-8")
     assert '${esc(n.source || "LTA")} · ${dmyy(n.published)}' in page
