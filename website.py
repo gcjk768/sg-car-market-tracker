@@ -222,7 +222,7 @@ def coe_cat_for(v: NewCarVariant, cfg: dict[str, Any]) -> Optional[str]:
     """Cat A for an engine up to 1,600 cc and 97 kW (or an EV up to 110 kW), else Cat B. None when unknown."""
     c = cfg["coe"]
     if v.fuel == "ev":
-        return None if v.power_kw is None else ("A" if v.power_kw <= c["cat_a_max_power_kw"] else "B")
+        return None if v.power_kw is None else ("A" if round(v.power_kw) <= c["cat_a_max_power_kw"] else "B")
     if v.power_kw is not None and v.power_kw > c["cat_a_max_engine_power_kw"]:
         return "B"   # power alone makes it Cat B, whatever the engine (no Porsche name carries its engine size)
     if v.engine_cc is None:

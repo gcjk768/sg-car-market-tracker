@@ -192,3 +192,21 @@ def test_parse_model_puts_the_360_viewer_on_every_variant(cfg):
     page = page.replace("</body>", '<a href="https://i.i-sgcm.com/new_cars/pano360_viewer.php?specCode=1&amp;carCode=12847"></a></body>')
     variants = s.parse_model(page, "https://x/model3")
     assert variants and {v.view360_url for v in variants} == {"https://i.i-sgcm.com/new_cars/pano360_viewer.php?specCode=1&carCode=12847"}
+
+
+def test_the_desktop_table_the_browser_draws_gives_the_same_rows(cfg):
+    """Sgcarmart's model page read in the browser (1 January 2027): the phone blocks are redrawn as a table, and a
+    "Price Updated: 28 Dec 2026" line followed. Every such page used to become one car for $28."""
+    html = (FIX / "sgcarmart_new_model_desktop.html").read_text(encoding="utf-8")
+    url = "https://www.sgcarmart.com/new-cars/info/12847/tesla-model-3-electric"
+    s = SgcarmartNewEvScraper(cfg, "ua")
+    rows = s.parse_model(html, url)
+    assert [(v.make, v.variant, v.price_with_coe, v.battery_kwh, v.range_km) for v in rows] == [
+        ("Tesla", "RWD 110 62.5 kWh(A)", 194999, 62.5, 481),
+        ("Tesla", "Premium RWD 110 62.5 kWh(A)", 209999, 62.5, 481),
+        ("Tesla", "Premium Long Range RWD 84 kWh(A)", 219999, 84.0, 621),
+        ("Tesla", "Performance AWD 84 kWh(A)", 256702, 84.0, 529),
+    ]
+    assert rows[0].power_kw == 110.4 and rows[0].coe_category.value == "A"
+    # a model whose table only has last recorded prices is not on sale: no row, and no car for $28
+    assert s.parse_model(html.replace("containerSubmodel__", "gone__"), url) == []

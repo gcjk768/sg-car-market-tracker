@@ -19,6 +19,7 @@ MODEL_HREF = re.compile(r"CarCode=(?P<code>\d+)|/new-cars/(?:model/)?(?P<slug>[\
 # Since the 2026 redesign: /new-cars/info/21508/byd-atto-3-electric, listed on /electric-vehicle.
 INFO_HREF = re.compile(r'/new-cars/info/(?P<code>\d+)/(?P<slug>[a-z0-9-]+?)(?:/)?(?:[?#"\\]|$)')
 EV_SLUG = re.compile(r"(?:^|-)(?:electric|ev|elettrica)(?:-|$)")
+MIN_PRICE = 50000   # no new car costs less with its COE: a smaller figure is a date or an instalment
 SPECS_RE = re.compile(r"(?P<eff>\d+(?:\.\d+)?)\s*km/kWh.*?(?P<bhp>\d+)\s*bhp", re.I)
 KWH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*kWh", re.I)
 VES_RE = re.compile(r"VES\s*(?:band)?\s*:?\s*([ABC][12]?)\b", re.I)
@@ -52,7 +53,8 @@ def detect_body_type(make: str, model: str, cfg: dict[str, Any], *texts: str | N
 def coe_category_for_power(power_kw: float | None, cfg: dict[str, Any]) -> Optional[CoeCategory]:
     if power_kw is None:
         return None
-    return CoeCategory.A if power_kw <= cfg["coe"]["cat_a_max_power_kw"] else CoeCategory.B
+    # Whole kW: a 110 kW car is listed as 148 bhp, which converts back to 110.4 and used to land in Cat B.
+    return CoeCategory.A if round(power_kw) <= cfg["coe"]["cat_a_max_power_kw"] else CoeCategory.B
 
 
 def warranty_years(text: str | None) -> Optional[float]:
@@ -169,13 +171,17 @@ class SgcarmartNewEvScraper(BaseScraper):
         return sorted(models.values(), key=lambda d: not any(w in d["slug"] for w in wanted))
 
     def _parse_submodels(self, tree: HTMLParser) -> list[dict[str, Any]]:
-        """Variants on a redesigned model page: name, price, km/kWh and bhp."""
+        """Variants on a redesigned model page: name, price, km/kWh and bhp. The server sends the phone layout
+        (collapsible blocks, what the plain client reads); in the browser the page redraws itself as the desktop
+        table a moment after it loads, so a page read there can be either."""
         out = []
-        for block in tree.css('[class*="containerCollapsibleSubmodel"]'):
-            name = text_of(block.css_first('[class*="textSubmodelName"]'))
+        for block in tree.css('[class*="containerCollapsibleSubmodel"]') or tree.css(
+                '[class*="containerTableRow"][class*="containerSubmodel"]'):
+            name = text_of(block.css_first('[class*="textSubmodelName"], [class*="containerSubmodelName"]'))
+            name = re.sub(r"\s+(\(\w+\))$", r"\1", name or "")   # "62.5 kWh (A)" in the table, "62.5 kWh(A)" in the blocks
             price = parse_money(text_of(block.css_first('[class*="textPrice"]')))
-            specs = SPECS_RE.search(text_of(block.css_first('[class*="textSpecs"]')))
-            if not (name and price):
+            specs = SPECS_RE.search(text_of(block.css_first('[class*="textSpecs"]')) or text_of(block))
+            if not name or not price or price < MIN_PRICE:
                 continue
             kwh = KWH_RE.search(name)
             eff = float(specs.group("eff")) if specs else None
@@ -225,7 +231,7 @@ class SgcarmartNewEvScraper(BaseScraper):
                 if not row or len(row) <= with_coe:
                     continue
                 price = parse_money(row[with_coe])
-                if not price or price < 50000:
+                if not price or price < MIN_PRICE:
                     continue
                 v_power = parse_number(row[power_col]) if power_col is not None and power_col < len(row) else power_kw
                 v_range = parse_number(row[range_col]) if range_col is not None and range_col < len(row) else range_km
@@ -266,7 +272,7 @@ class SgcarmartNewEvScraper(BaseScraper):
                 )
         if not variants:
             price = parse_money(first_match(values, "price"))
-            if price:
+            if price and price >= MIN_PRICE:   # "Price Updated: 28 Dec 2026" once became a car for $28
                 variants.append(
                     NewEvVariant(
                         make=make, model=model, variant="", price_with_coe=price,
