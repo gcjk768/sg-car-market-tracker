@@ -1,8 +1,11 @@
 ---
 tags: [active]
-updated: 2026-10-20
+updated: 2027-01-01
 ---
 # Changelog
+
+## 2027-01-01
+- fix(security): self repair switched off (`self_heal.enabled: false` in `config.yaml`). `heal.py` gives a Claude agent Read, Edit, Write and `python -m pytest` with `--permission-mode acceptEdits`, in a container that runs as root with the whole app folder (its `.env` too) and its Claude login mounted, and tells it to read the day's cached pages. Those pages are text from other people's sites, so a listing that carries instructions could make the agent write and run code; the path check and the restore only run after the agent has finished. It ran 20 times from 2026-12-12 to 2027-01-01 and kept no change in the last eight runs, because the four failing sections are a site block (sgcarmart answers 403), not a code fault. To turn it back on safely: set `allowed_tools: "Read,Grep,Glob"` and have it return a patch for a person to apply, or run it in a container of its own with no `.env`, no login folder and no network.
 
 ## 2026-12-06
 - feat: motion kit round 2: only first-screen blocks keep the load-time rise; all other cards, tiles and tables rise on scroll (data-p set in choreo and in the .car templates). site/index.html.

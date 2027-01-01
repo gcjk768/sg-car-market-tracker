@@ -50,7 +50,7 @@ resilience:
 # recover on a dry run. Otherwise every file is put back. Each attempt is saved under
 # data/self_heal/ and reported as a vault event and in logs/heal.log. Needs the CLI signed in inside the container.
 self_heal:
-  enabled: true
+  enabled: false   # off since 2027-01-01 (security audit): it reads scraped pages and can edit and run code as root. Read docs/vault/Changelog.md before turning it on.
   max_attempts_per_day: 1
   timeout_minutes: 40
   max_turns: 60
