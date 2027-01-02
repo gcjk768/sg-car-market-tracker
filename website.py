@@ -669,9 +669,13 @@ def publish(cfg: dict[str, Any], db: Database, today: date, user_agent: str, for
     """Build and write the site data. Best effort: a failure is logged and None returned, never raised."""
     try:
         data = build(cfg, db, today, user_agent, force)
+        try:   # the wish list rides on the same data; a fault there must not cost the site its data file
+            data["wanted"] = wanted.status(data, cfg.get("wanted") or [])
+        except Exception as exc:
+            log.error("wish list not added to the site data: %s", exc, exc_info=True)
         out = write(data, cfg.get("site", {}).get("output", DEFAULT_OUTPUT))
         log.info("site data written to %s: %d new EVs, %d used listings", out, len(data["new_evs"]), len(data["used"]))
-        try:   # the wanted pages ride on the same data; a fault there must not cost the site its data file
+        try:   # so do the wanted pages the price watcher reads
             wanted.write(data, cfg.get("wanted") or [], out.parent / "wanted")
         except Exception as exc:
             log.error("wanted pages not written: %s", exc, exc_info=True)

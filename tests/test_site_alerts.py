@@ -133,5 +133,17 @@ def test_changes_since_last_visit():
     assert ch["count"] == 1 + 2 + 1 + 1 + 2 + 1 + 2
 
 
+def test_a_wish_list_car_with_no_price_answers_the_search_or_brand_that_points_at_it():
+    """A search on New cars for a wish list car that no price list carries said only "Nothing matches"."""
+    r = run("""const w = [{name: "Denza Z9 GT", price: null}, {name: "Denza D9", price: 304888}, {name: "Mercedes Benz EQS", price: null}];
+        const names = (q, make) => wishHits(w, q, make).map(x => x.name);
+        return [names("z9", ""), names("denza z9 gt", ""), names("z9gt", ""), names("z9 denza", ""), names("", "DENZA"), names("denza", "DENZA"),
+                names("", "Mercedes-Benz"),
+                names("", ""), names("z9", "BMW"), names("toyota", ""), names("t", ""), names("z9 x", ""), wishHits(undefined, "z9", "")];""")
+    assert r[:6] == [["Denza Z9 GT"]] * 6     # the maker writes "Z9GT"; the words may come in any order
+    assert r[6] == ["Mercedes Benz EQS"]      # the brand filter spells it with a hyphen, the config with a space
+    assert r[7:] == [[]] * 6                  # a priced car has its own card; nothing typed or picked, one letter, a word that is not in the name
+
+
 def test_first_visit_has_no_changes():
     assert run(f"return changes(null, snapOf({json.dumps(NEW)}), {json.dumps(NEW)}, {{}});") is None

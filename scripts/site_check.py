@@ -167,6 +167,9 @@ def hostile_data() -> dict:
     d["coe"]["events"] = [{"on": d["run_date"], "text": "x"}]
     d["stale"] = [{"list": "x", "on": d["run_date"], "blocked": True}]
     d["news"] = d["news"] or [{"source": "x", "title": "x", "link": "x", "published": d["run_date"], "summary": "x"}]
+    # the wish list (wanted.status): one car no price list carries, with its note and link, and one that has a price
+    d["wanted"] = [{"name": "x", "price": None, "on": None, "variants": 0, "make": None, "model": None, "url": "x", "note": "x"},
+                   {"name": "x", "price": 1, "on": d["run_date"], "variants": 2, "make": "x", "model": "x", "url": None, "note": ""}]
     p = poison(d)
     p["coe"]["rows"][0]["cat"] = "A"        # the headline looks for it; the other rows keep the markup
     p["coe"]["bidding_opens"] = p["coe"]["bidding_closes"] = "2027-01-01T<img>"   # five letters get through its slice
@@ -210,6 +213,7 @@ def hostile(browser: Browser) -> None:
     look("ticker", "#belt")
     look("since last visit", "#today .alerts")
     look("watchlist", "#today .witem >> nth=0")
+    look("wish list", "#today .drops >> nth=0")      # its tiles come first in the Watchlist
     for how in ("coe", "fresh", "annual"):
         pg.locator(f'#today [data-how="{how}"]').first.click()
         look(f"dialog {how}", "#howd")
@@ -226,6 +230,9 @@ def hostile(browser: Browser) -> None:
         pg.locator(f"#{name} .star").first.click()   # the star stores the name and the link for the watchlist
         pg.click(f'#{name} .seg[data-f="layout"] button[data-v="table"]')
         look(f"{name} table", f"#{name} table")
+        if name == "new":   # a search that points at a wish list car with no price prints its name, note and link
+            pg.fill("#new-q", "img")                       # a word of the bait, so it is in the poisoned name
+            look("new, wish list line", "#new p.note")
         pg.fill(f"#{name}-q", '"><img src=x onerror="window.__pwn=1">')
         pg.wait_for_timeout(300)
         left[f"{name} search"] = pg.evaluate(PWNED)

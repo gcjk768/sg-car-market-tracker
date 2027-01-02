@@ -5,9 +5,14 @@ hunter's `price_watch` list does, and sends the Telegram card. The tracker itsel
 
 A car that is not on the new car lists, or whose row was last read more than MAX_AGE_DAYS ago, gets a page with no price.
 A watcher then keeps its last figure and stays quiet, so an old price is never reported as today's. For a car that
-is not sold here yet, the first price that appears is how its arrival is noticed.
+no price list carries yet, the first price that appears is how its arrival is noticed.
 
-`python wanted.py` rewrites the pages from the data file the site already has (after a config edit).
+The website shows the same cars (status(), key `wanted` of the site data): a tile in the Watchlist on Today, priced
+or with the config's own `note` and `url`, and a line on New cars when a search or the brand filter points at a car
+that has no price yet. Until 2027-01-02 the list had no place on the website, so such a car could not be found there.
+
+After a config edit `python website.py` rebuilds the site data and these pages together. `python wanted.py` rewrites
+only the pages, from the data file the site already has.
 """
 from __future__ import annotations
 
@@ -27,8 +32,9 @@ def slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
-def find(data: dict[str, Any], words: list[str]) -> tuple[list[dict[str, Any]], str | None]:
-    """(cars whose name has every word as a whole word, cheapest first; the day the oldest of them was read)."""
+def find(data: dict[str, Any], words: list[str], max_age: int | None = MAX_AGE_DAYS) -> tuple[list[dict[str, Any]], str | None]:
+    """(cars whose name has every word as a whole word, cheapest first; the day the oldest of them was read).
+    max_age None takes a row of any age: the website prints the day beside the price, a price watcher cannot."""
     # ponytail: the site data hides an EV from new_cars once it is on the EV list, whatever that list's age. If the EV
     # list alone goes unread for more than MAX_AGE_DAYS, an EV on it has no row here and its page shows no price until
     # the EV list is read again (the site's strip names the stale list). Upgrade path: hand this the new car rows
@@ -44,12 +50,29 @@ def find(data: dict[str, Any], words: list[str]) -> tuple[list[dict[str, Any]], 
             # A new car row says the day its page was read (read_on): on a day the site cut short, part of the list
             # comes from earlier days, and such a row is judged by its own day, not by the list's.
             read = r.get("read_on") or day
-            if not r.get("price") or (today - date.fromisoformat(read)).days > MAX_AGE_DAYS:
+            if not r.get("price") or (max_age is not None and (today - date.fromisoformat(read)).days > max_age):
                 continue
             if all(re.search(rf"\b{re.escape(str(w))}\b", r.get("name") or "", re.I) for w in words):
                 rows.append(r)
                 on = min(on or read, read)
     return sorted(rows, key=lambda r: r["price"]), on
+
+
+def status(data: dict[str, Any], items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The site data's `wanted` list: for each car its cheapest row, or no price with the owner's own note and link.
+    The rows come through find(), the same match as the watcher's page, but of any age: New cars shows a card from a
+    list that stood still, so the tile shows that price with the day it was read and never says "no price" above it."""
+    out = []
+    for item in items:
+        if not item.get("name") or not item.get("match"):
+            continue
+        rows, on = find(data, list(item["match"]), max_age=None)
+        best = rows[0] if rows else {}
+        url = str(item.get("url") or "")
+        out.append({"name": str(item["name"]), "price": best.get("price"), "on": on, "variants": len(rows),
+                    "make": best.get("make"), "model": best.get("model"),
+                    "url": url if url.startswith("https://") else None, "note": str(item.get("note") or "")})
+    return out
 
 
 def page(item: dict[str, Any], data: dict[str, Any]) -> str:

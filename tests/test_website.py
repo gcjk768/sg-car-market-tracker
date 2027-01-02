@@ -122,6 +122,7 @@ def test_write_is_atomic_and_publish_never_raises(cfg, tmp_path, offline, monkey
     cfg["site"]["output"], cfg["wanted"] = str(out), [{"name": "Any Car", "match": ["any"]}]
     assert site.publish(cfg, _db(tmp_path), TODAY, "ua") == out
     assert (out.parent / "wanted" / "any-car.html").exists()   # one page per car in config `wanted`, on every publish
+    assert [(w["name"], w["price"]) for w in json.loads(out.read_text(encoding="utf-8"))["wanted"]] == [("Any Car", None)]   # and the page shows it
     monkeypatch.setattr(site, "build", lambda *a, **k: 1 / 0)
     assert site.publish(cfg, _db(tmp_path), TODAY, "ua") is None   # logged, the report goes on
 

@@ -119,6 +119,18 @@ function filtersFor(kind, car) {
   if (kind === "used") return {kind: car.drivetrain === "ev" ? "ev" : "ice", dt: "", body: "", budget: "", make: car.make, km: "", coe: "", owners: "", shortlist: false, q: "", src: "", layout: "cards"};
   return {kind: car.fuel === "ev" ? "ev" : "ice", fuel: "", body: "", budget: "", cat: "", make: car.make, q: "", layout: "cards"};
 }
+// Wish list cars (site data `wanted`, from config.yaml) that no price list carries yet and that the New cars search
+// or brand filter points at. A priced one has its own card there; with nothing typed or picked there is no note.
+// Letters and digits only on both sides, so "z9gt" (the maker's spelling), "z9 denza" and a brand the filter writes
+// with a hyphen all find "Denza Z9 GT"; one letter says nothing yet.
+// ponytail: a word counts when it is anywhere in the name ("en" finds Denza). Whole words if the line shows too often.
+const squash = s => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+const wishHits = (wanted, q, make) => (wanted || []).filter(w => {
+  if (w.price != null || !(q || make)) return false;
+  const name = squash(w.name);
+  return String(q || "").split(/\s+/).filter(Boolean).every(t => squash(t).length > 1 && name.includes(squash(t)))
+    && (!make || name.startsWith(squash(make)));
+});
 /* alerts:end */
 
 /* watchlist and changes in the page */
@@ -127,6 +139,18 @@ try { WATCH = JSON.parse(localStorage.getItem("watch")) || {}; } catch (e) { WAT
 const saveWatch = () => { try { localStorage.setItem("watch", JSON.stringify(WATCH)); } catch (e) { /* storage full or off: the star still works this visit */ } };
 const star = (wkey, name, url, sm = false) => `<button type="button" class="star${sm ? " sm" : ""}" data-star="${esc(wkey)}" data-name="${esc(name)}" data-url="${esc(url)}" aria-pressed="${wkey in WATCH}" aria-label="Watch ${esc(name)}" title="Watchlist"></button>`;
 const goLink = (wkey, label) => `<a href="#${wkey.slice(0, wkey.indexOf(":"))}" data-go="${esc(wkey)}">${esc(label)}</a>`;
+// A wish list car in the Watchlist: its lowest list price and a jump to its card, or "no list price yet" with the
+// config's own note and a link to the page it names.
+const wishWhy = w => esc(w.note || "No Singapore price list carries it yet.");
+function wishTile(w) {
+  const priced = w.price != null;
+  const open = priced && w.make && w.model ? `href="#new" data-go="${esc(`new:${w.make}|${w.model}`)}"` : w.url ? `href="${link(w.url)}" target="_blank" rel="noopener"` : "";
+  const tag = open ? "a" : "div";
+  return `<${tag} class="drop" ${open}><b>${esc(w.name)}</b>
+      <span class="num">${priced ? money(w.price) : "No list price yet"} <span class="chip acc">Wish list</span></span>
+      <span class="small mute">${priced ? `Lowest of ${w.variants} ${w.variants === 1 ? "variant" : "variants"}, read ${dmyy(w.on)}` : wishWhy(w)}</span></${tag}>`;
+}
+const wishNote = w => `<p class="note" style="margin-bottom:14px;color:var(--ink-2)">On your wish list: <b>${esc(w.name)}</b>. ${wishWhy(w)}${w.url ? ` <a href="${link(w.url)}" target="_blank" rel="noopener">Open its page</a>` : ""}</p>`;
 function navCount() {
   const ch = changes(PREV, CUR, D, WATCH), n = ch ? ch.count : 0, b = $("#nbadge");
   b.hidden = !n;
@@ -152,6 +176,7 @@ function alertsView() {
       <span class="num">${now == null ? "no longer listed" : money(now)} ${mark}</span>
       <span class="small mute">${w.price != null ? `${money(w.price)} when starred` : "Starred"} on ${dmyy(w.on)}</span>${star(wkey, w.name, w.url)}</div>`;
   });
+  const wish = (D.wanted || []).map(wishTile);
   const ch = changes(PREV, CUR, D, WATCH);
   const list = (title, rows) => rows.length ? `<div class="g"><h3>${title}</h3><ul class="alist">${rows.slice(0, ALERT_CAP).join("")}</ul>${rows.length > ALERT_CAP ? `<span class="small mute">and ${rows.length - ALERT_CAP} more</span>` : ""}</div>` : "";
   const usedRow = m => `<li>${goLink("used:" + m.u.id, `${m.u.name} ${m.u.year || ""}`)}<span class="r">${money(m.u.price)} ${pchip(m.d)}</span></li>`;
@@ -167,8 +192,9 @@ function alertsView() {
   const when = PREV ? new Date(PREV.at).toLocaleString("en-SG", {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "";
   return `
   <section>
-    <div class="head"><div><h2>Watchlist</h2><p>Cars you starred, today's price against the price when you starred them. Kept in this browser.</p></div></div>
-    ${watch.length ? `<div class="drops">${watch.join("")}</div>` : `<p class="note">Star a car on New cars or Used cars to follow its price here.</p>`}
+    <div class="head"><div><h2>Watchlist</h2><p>Cars you starred, today's price against the price when you starred them. Kept in this browser.${wish.length ? " Wish list cars come from config.yaml and show their lowest list price once a price list carries them." : ""}</p></div></div>
+    ${wish.length || watch.length ? `<div class="drops">${wish.concat(watch).join("")}</div>` : ""}
+    ${watch.length ? "" : `<p class="note"${wish.length ? ` style="margin-top:12px"` : ""}>Star a car on New cars or Used cars to follow its price here.</p>`}
   </section>
   <section>
     <div class="head"><div><h2>Since your last visit</h2><p>${ch ? `What moved between the build you last saw, ${esc(when)}, and this one.` : "Changes show from your next visit: this browser keeps a small copy of today's prices to compare against."}</p></div></div>
@@ -311,6 +337,7 @@ function newView() {
     </div>
   </div>
   <div class="count"><b>${models.length}</b> models · <b>${rows.length}</b> variants · ${st.kind === "ev" ? "electric" : st.kind === "ice" ? (st.fuel ? FUEL[st.fuel].toLowerCase() : "petrol, hybrid and diesel") : "all fuels"}${st.body ? ` · ${BODY_LABEL[st.body]}` : ""}</div>
+  ${wishHits(D.wanted, st.q, st.make).map(wishNote).join("")}
   ${!models.length ? `<div class="empty">Nothing matches. Loosen a filter.</div>`
     : st.layout === "table" ? newTable(models) : `<div class="grid">${models.map(vs => newCard(vs)).join("")}</div>`}`;
 }

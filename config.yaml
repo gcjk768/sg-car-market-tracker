@@ -94,12 +94,17 @@ self_heal:
 # schema.org offer, so a price watcher reads it like a shop page: the watch hunter's price_watch list sends the
 # Telegram card, this app sends nothing. match: every word must be in the car's name on the new car lists, as a
 # whole word. A car no price list carries yet has a page with no price; its first price is the news that it has
-# arrived. After an edit: python wanted.py (wanted.py).
+# arrived. The website shows each car too: a tile in the Watchlist on Today and, while it has no price, a line on
+# New cars when a search or the brand filter points at it. note: and url: (both optional, https only) are what the
+# website says and links to while no price list carries the car; once one does, the price takes their place.
+# After an edit: python website.py (wanted.py).
 wanted:
   # Launched in Singapore on 2026-12-28 and sold as a pre-order on denza.sg, which shows a deposit and no list
   # price. Sgcarmart had a news article and no price page for it on 2027-01-02.
   - name: Denza Z9 GT
     match: [denza, z9, gt]   # "gt" keeps the Z9 saloon, another car, off this page
+    url: "https://denza.sg/product/denza-z9gt/"
+    note: "Launched in Singapore on 28 Dec 2026 as a pre-order. Denza Singapore's page states a deposit and no list price (read 2 Jan 2027)."
 
 # Website (site/index.html served by the car-site nginx container on port 8786), the tracker's only output.
 # main.py rewrites the data file after every daily run and coe_watch.py on COE result days; `python website.py`

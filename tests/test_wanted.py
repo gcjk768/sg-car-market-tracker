@@ -47,6 +47,22 @@ def test_a_scraped_name_cannot_close_the_script_block_and_only_an_https_link_is_
     assert offer(page)["price"] == 300000 and "url" not in offer(page)
 
 
+def test_the_site_is_told_what_each_wanted_car_has_priced_or_not():
+    """The wish list had no place on the website: a car that no price list carried could not be found there at all."""
+    rows = [{**r, "make": "DENZA", "model": "D9 Electric"} for r in DATA["new_cars"][:2]]
+    z9gt = {"name": "Denza Z9 GT", "match": ["denza", "z9", "gt"], "url": "https://denza.sg/product/denza-z9gt/",
+            "note": "Launched as a pre-order."}
+    d9, z9, odd = wanted.status({**DATA, "new_cars": rows}, [D9, z9gt, {"name": "No words", "match": []},
+                                                            {"name": "Odd Link", "match": ["odd"], "url": "javascript:alert(1)"}])
+    assert (d9["price"], d9["variants"], d9["on"], d9["make"], d9["model"]) == (304888, 2, "2027-01-02", "DENZA", "D9 Electric")
+    assert (z9["price"], z9["variants"], z9["on"], z9["note"]) == (None, 0, None, "Launched as a pre-order.")
+    assert z9["url"] == "https://denza.sg/product/denza-z9gt/" and odd["url"] is None   # only an https link reaches the page
+    old = {**DATA, "new_cars": [{**r, "read_on": "2026-12-11"} for r in rows]}           # a list that stood still for three weeks
+    stale = wanted.status(old, [D9])[0]
+    assert (stale["price"], stale["on"], stale["model"]) == (304888, "2026-12-11", "D9 Electric")   # New cars still shows that card,
+    assert offer(wanted.page(D9, old)) is None                 # so the tile shows it with its day; the watcher's page still refuses it
+
+
 def test_write_makes_one_page_per_car_and_removes_a_car_taken_off_the_list(tmp_path):
     (tmp_path / "old-car.html").write_text("x")
     done = wanted.write(DATA, [D9, {"name": "No words", "match": []}], tmp_path)
