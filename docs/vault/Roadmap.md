@@ -1,8 +1,14 @@
 ---
 tags: [active]
-updated: 2026-09-30
+updated: 2027-01-02
 ---
 # Roadmap
+
+* **Check the first run with the listing carry over (3 January 2027, 08:00).** In `logs/run.log` look for the lines that start "new car listing:". They say how many of the 38 pages were read, how many were kept from earlier days and how many are still missing. A full list is stored once no page is missing. See [[Changelog]] 2027-01-02.
+* **A daily page budget for Sgcarmart, under what the site allows.** The listing asks for every page until the site stops it, so on a cut short morning the run meets the challenge page every day, and Sgcarmart's used cars and the 360 checks get nothing. One morning is known so far (24 pages on 2 January). Once a few mornings show where the challenge comes, give the host a daily budget below it (`general.browser_fallback`), the listing first, so the run stops by itself.
+* **EV prices while Sgcarmart cuts the mornings short.** The listing is read first and takes every page the site allows, so the EV model pages (about 135) are not reached and the EV list stays at 2026-12-11. If a morning lets the listing finish and stops the run in the EV pages, the EV cards are older than the listing: do this point first then. `website.ev_duplicates` then hides the fresher listing rows of the same models. Next step, once a listing has been stored under the block: give an EV row the price and the read day of its listing row (same model id, same variant name without "(A)": on the 2026-12-11 lists the prices matched, and 41 EV rows had no listing model), keep range and battery from the last EV page read, and read the EV model pages a few a day, oldest first, like the 360 viewer checks. The wanted page limit in the last point of this note goes away with it.
+* Denza Z9 GT (wish list, `config.yaml` `wanted`): no price source on 2027-01-02. denza.sg shows a pre-order deposit and no list price, and Sgcarmart has no price page. When Denza publishes a price list, add a reader under `scrapers/official/`. When Sgcarmart lists the car, the listing carries it and nothing needs doing.
+* A model Sgcarmart takes off its list can stay on ours for up to `new_cars.carry_days` on mornings that are cut short (`scrapers/new_cars.py` `newest_sightings`). Fix if it shows: drop a model once every page has been read again since its last sighting.
 
 * Carro: the `fuel=` filter no longer filters and listings sit in escaped page JSON (`detailUrl`, `price`, `mileage`, `owner_count`, `remaning_license_duration`). Detail pages read fine without Chromium. Find the new fuel filter, then parse cards from the JSON.
 * New EV range is estimated (kWh times km/kWh). Add claimed WLTP figures for the always included models to `config.yaml` if the estimate misleads.
@@ -11,4 +17,4 @@ updated: 2026-09-30
 * Self repair keeps changes only on the NAS. When logs/heal.log or the vault says a change was kept, bring the `git diff` from the NAS project folder into the repository, then stash it there before the next `git pull`.
 * Cnergy no longer publishes pump prices on its site (checked 2026-09-30, the home page is a station finder). The Cnergy line stays empty until a source exists; drop `preferred_station` to stop the daily fetch.
 
-* Wanted pages (`wanted.py`): an EV that is on the new EV list is hidden from the new car list by `website.ev_duplicates`, whatever the EV list's age. If only the EV list goes unread for more than 7 days, that car's wanted page shows no price (the watcher then says nothing) until the EV list is read again. Fix when it happens: give `wanted.write` the new car rows from before the duplicate filter. Found by the code review of 2027-01-01.
+* Wanted pages (`wanted.py`): an EV that is on the new EV list is hidden from the new car list by `website.ev_duplicates`, whatever the EV list's age. If only the EV list goes unread for more than 7 days, that car's wanted page shows no price (the watcher then says nothing) until the EV list is read again. Fix when it happens: give `wanted.write` the new car rows from before the duplicate filter. Found by the code review of 2027-01-01. More likely since 2027-01-02, when the listing began to run before the EV pages: see the EV prices point at the top.

@@ -37,12 +37,15 @@ USED_SCRAPERS = {
 
 # Scrape steps per --section, in run order. The two Sgcarmart price lists come before its used cars and the 360
 # viewer checks: those pages can wait, and only use what the lists leave of the day's page budget
-# (general.browser_fallback.max_pages_per_day).
+# (general.browser_fallback.max_pages_per_day). The full listing comes before the EV model pages: its 38 pages carry
+# every model on sale, an EV page carries one, and on a day the site cuts short the pages it allows must go to the
+# listing. On 2027-01-02, the first full run through the browser, the EV pages ran first, the challenge page came
+# after 24 of them, and the listing was never asked: a car launched on 2026-12-28 could not appear.
 SECTION_STEPS = {
     "coe": ("coe",),
-    "new": ("new_ev", "new_cars", "view360", "official"),
+    "new": ("new_cars", "new_ev", "view360", "official"),
     "used": ("fuel", "used"),
-    "all": ("fuel", "coe", "new_ev", "new_cars", "used", "view360", "official"),
+    "all": ("fuel", "coe", "new_cars", "new_ev", "used", "view360", "official"),
 }
 
 
@@ -203,11 +206,15 @@ class Pipeline:
             variants = scrape_new_cars(self.cfg, self.ua, self.run_date, self.force)
             self._check_complete("new_car_prices", len(variants))
             self.db.upsert_new_cars(variants, self.run_date)
-            # the listing says which models have a 360 view; the EV pages above gave the exact viewer for some
+            # the listing says which models have a 360 view; the EV pages give the exact viewer for some
             self.db.put_view360({v.model_id: v.listing_url for v in variants if v.has_360 and v.model_id}, self.run_date, exact=False,
                                 gone={v.model_id for v in variants if v.model_id and not v.has_360})
-            log.info("new car listing: %d variants", len(variants))
-            vault.event("🚗", "scraped new car list", f"{len(variants)} variants, {len({(v.make, v.model) for v in variants})} models")
+            # On a day the site cut short, part of the list comes from pages read on earlier days (scrapers/new_cars.py).
+            earlier = [v.scraped_at.date() for v in variants if v.scraped_at.date() < self.run_date]
+            note = f", {len(earlier)} of them read on earlier days, back to {min(earlier)}" if earlier else ""
+            log.info("new car listing: %d variants%s", len(variants), note)
+            vault.event("🚗", "scraped new car list",
+                        f"{len(variants)} variants, {len({(v.make, v.model) for v in variants})} models{note}")
         except Exception as exc:
             log.error("new car listing failed: %s", exc)
             self._down("new_cars", exc)

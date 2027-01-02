@@ -281,3 +281,189 @@ def test_a_half_read_price_list_never_replaces_a_full_one(cfg, tmp_path, monkeyp
     monkeypatch.setattr(pl, "scrape_new_cars", lambda *a, **k: full[:6])   # resilience.min_list_share is 0.6
     p.run_new_cars()
     assert p.unavailable == {} and db.latest_new_cars_date() == DAY
+
+
+# The new car listing on a day the site cuts short. On 2027-01-02, the first full run through the browser, Sgcarmart's
+# challenge page came after 24 pages, every one an EV model page; a list that is not complete is not stored, so the
+# listing was never asked and the list stayed at 2026-12-11 (a car launched on 2026-12-28 could not appear). The
+# listing is now read first, and the pages read on earlier days count.
+
+LISTING = SITE + "/listing?page={page}"
+
+
+def _listing(models, last_page):
+    """A listing page as Sgcarmart sends it: the models in the React payload, long like a real page."""
+    payload = json.dumps({"defaultSearchList": models, "lastPageNum": last_page})
+    return "<html><script>self.__next_f.push([1," + json.dumps(payload) + "])</script>" + "<p>a car</p>" * 3000 + "</html>"
+
+
+def _car(i, price, spotlight=False):
+    return {"id": i, "make": "X", "model": f"M{i}", "slug": f"m{i}", "additionalProperties": {"isSpotlight": spotlight},
+            "subModels": [{"name": "base", "price": price}]}
+
+
+def _listing_site(web, pages):
+    """The site serves `pages`, {page number: [models]}. Returns the scraper for a day."""
+    web.cfg["sources"].update(sgcarmart_new_listing=LISTING, sgcarmart_best_sellers="")
+    web.draw = lambda url: _listing(pages[int(url.rsplit("=", 1)[1])], len(pages)) if "page=" in url else PAGE
+    return lambda day=DAY: SgcarmartNewCarScraper(web.cfg, "honest-ua", day)
+
+
+def _best_page(model_id):
+    """The best seller page with one model on the Cat A list."""
+    lists = json.dumps({"catACoeCarList": [{"id": model_id}], "catBCoeCarList": [], "piCarList": []})
+    return "<html><script>self.__next_f.push([1," + json.dumps(lists) + "])</script>" + "<p>a car</p>" * 3000 + "</html>"
+
+
+def test_a_listing_the_site_cuts_short_is_finished_from_the_pages_read_on_earlier_days(web):
+    page = LISTING.format
+    site = {p: [_car(2 * p - 1, 100000), _car(2 * p, 100000)] for p in (1, 2, 3, 4)}
+    scraper = _listing_site(web, site)
+    web.browser = {page(page=3): 429}
+    with pytest.raises(SourceBlocked):                              # day 1: stopped at page 3, so no full list yet
+        scraper().run()
+    assert scraper()._read_cache(page(page=2)) is not None          # but what was read stays in the day cache
+    for models in site.values():                                    # day 2: every price has moved
+        for m in models:
+            m["subModels"][0]["price"] = 101000
+    web.browser = {page(page=2): 429}
+    web.asked.clear()
+    cars = {v.model: v for v in scraper(DAY + timedelta(days=1)).run()}
+    # page 1, then the pages never read, and the page read yesterday last: that is the one the site stops us at
+    assert [url for _, url in web.asked] == [page(page=n) for n in (1, 3, 4, 2)]
+    assert {m: v.price_with_coe for m, v in cars.items()} == {
+        "M1": 101000, "M2": 101000, "M3": 100000, "M4": 100000, "M5": 101000, "M6": 101000, "M7": 101000, "M8": 101000}
+    assert cars["M3"].scraped_at.date() == DAY and cars["M4"].scraped_at.date() == DAY   # a row says the day it was read
+    assert [cars[f"M{i}"].popularity for i in range(1, 9)] == list(range(1, 9))          # ranks follow the listing's pages
+
+
+def test_a_model_is_listed_from_its_newest_sighting_within_the_carry_days(web):
+    page = LISTING.format
+    site = {1: [_car(1, 100000), _car(2, 100000)], 2: [_car(3, 100000), _car(4, 100000)], 3: [_car(5, 100000), _car(6, 100000)]}
+    scraper = _listing_site(web, site)
+
+    def kept(days_ago, n, models):   # what the day cache holds of page n from that day
+        scraper(DAY - timedelta(days=days_ago))._write_cache(page(page=n), _listing(models, 3))
+
+    kept(2, 2, [_car(3, 90000), _car(7, 90000)])    # two days ago M7 sat on page 2; it has moved to page 3 since
+    kept(1, 3, [_car(5, 95000), _car(6, 95000)])    # yesterday's page 3, read before M7 arrived on it
+    kept(8, 3, [_car(9, 80000)])                    # older than new_cars.carry_days: no longer a sighting
+    web.browser = {page(page=3): 429}               # today the site stops us at page 3
+    cars = {v.model: v for v in scraper().run()}
+    assert [url for _, url in web.asked][1:] == [page(page=n) for n in (1, 2, 3)]        # page 2 was read longest ago
+    assert set(cars) == {"M1", "M2", "M3", "M4", "M5", "M6", "M7"}                       # M7 is not lost, M9 is gone
+    assert cars["M3"].price_with_coe == 100000                                           # today's page beats the old copy
+    assert (cars["M7"].price_with_coe, cars["M7"].scraped_at.date()) == (90000, DAY - timedelta(days=2))
+    assert (cars["M5"].price_with_coe, cars["M5"].scraped_at.date()) == (95000, DAY - timedelta(days=1))
+
+
+def test_a_listing_read_in_full_today_uses_todays_pages_only(web):
+    page = LISTING.format
+    scraper = _listing_site(web, {1: [_car(1, 100000)], 2: [_car(2, 100000)]})
+    scraper(DAY - timedelta(days=1))._write_cache(page(page=2), _listing([_car(2, 90000), _car(3, 90000)], 2))
+    cars = scraper().run()                                          # M3 has left the listing since yesterday
+    assert [(v.model, v.price_with_coe) for v in cars] == [("M1", 100000), ("M2", 100000)]
+
+
+def test_a_listing_page_without_its_list_is_a_failed_page_and_never_a_copy(web):
+    page = LISTING.format
+    scraper = _listing_site(web, {1: [_car(1, 100000)], 2: [_car(2, 100000)], 3: [_car(3, 100000)]})
+    web.browser = {page(page=2): PAGE}                              # a full page that carries no list
+    cars = {v.model: v.popularity for v in scraper().run()}
+    assert cars == {"M1": 1, "M3": 3}                               # it holds its place in the ranking, like any failed page
+    assert scraper()._read_cache(page(page=2)) is None              # and is not kept: a later day would count it as read
+
+
+def test_an_advert_slot_read_today_gives_the_price_and_the_ordinary_slot_keeps_the_rank(web):
+    page = LISTING.format
+    site = {1: [_car(3, 101000, spotlight=True), _car(1, 101000)], 2: [_car(2, 101000), _car(3, 101000)]}
+    scraper = _listing_site(web, site)
+    scraper(DAY - timedelta(days=1))._write_cache(page(page=2), _listing([_car(2, 100000), _car(3, 100000)], 2))
+    web.browser = {page(page=2): 429}
+    cars = {v.model: v for v in scraper().run()}
+    # M3's paid slot on page 1 was read today, its own place on page 2 yesterday
+    assert (cars["M3"].price_with_coe, cars["M3"].popularity) == (101000, 3)
+    assert (cars["M1"].popularity, cars["M2"].popularity, cars["M2"].price_with_coe) == (1, 2, 100000)
+
+
+def test_the_best_seller_page_is_read_before_the_rest_of_the_listing(web):
+    """Asked last, it is the page a morning the site cuts short never reaches, and the site would lose its badges."""
+    page = LISTING.format
+    site = {1: [_car(1, 100000)], 2: [_car(2, 100000)]}
+    scraper = _listing_site(web, site)
+    best = SITE + "/best"
+    web.cfg["sources"]["sgcarmart_best_sellers"] = best
+    scraper(DAY - timedelta(days=1))._write_cache(page(page=2), _listing(site[2], 2))
+    web.browser = {best: _best_page(2), page(page=2): 429}
+    cars = {v.model: v for v in scraper().run()}
+    assert [url for _, url in web.asked][1:] == [page(page=1), best, page(page=2)]
+    assert (cars["M2"].best_list, cars["M2"].best_pos) == ("Cat A", 1)
+
+
+def test_the_best_seller_lists_come_from_an_earlier_day_when_the_site_stops_us_there(web):
+    page = LISTING.format
+    site = {1: [_car(1, 100000)], 2: [_car(2, 100000)]}
+    scraper = _listing_site(web, site)
+    best = SITE + "/best"
+    web.cfg["sources"]["sgcarmart_best_sellers"] = best
+    yesterday = scraper(DAY - timedelta(days=1))
+    yesterday._write_cache(best, _best_page(2))
+    yesterday._write_cache(page(page=2), _listing(site[2], 2))
+    web.browser = {best: 429}
+    cars = {v.model: v for v in scraper().run()}
+    assert (cars["M2"].best_list, cars["M2"].best_pos) == ("Cat A", 1)
+    assert [url for _, url in web.asked][1:] == [page(page=1), best]   # and nothing is asked after the site said stop
+
+
+def test_a_second_run_the_same_day_keeps_the_pages_read_that_day(web):
+    """A retry finds the host blocked at the first page the morning run missed. The pages after it are in today's
+    cache and must still count, or the retry stores an older list than the morning's."""
+    page = LISTING.format
+    scraper = _listing_site(web, {p: [_car(p, 101000)] for p in (1, 2, 3, 4)})
+    for p in (2, 3, 4):                                             # yesterday's copies, at yesterday's price
+        scraper(DAY - timedelta(days=1))._write_cache(page(page=p), _listing([_car(p, 100000)], 4))
+    draw = web.draw
+
+    def flaky(url):                                                 # page 2 times out: an ordinary failure
+        if url == page(page=2):
+            raise TimeoutError("timed out")
+        return draw(url)
+
+    web.draw = flaky
+    web.browser = {page(page=4): 429}                               # and the site stops the run at page 4
+    first = {v.model: v.price_with_coe for v in scraper().run()}
+    assert first == {"M1": 101000, "M2": 100000, "M3": 101000, "M4": 100000}
+    web.asked.clear()
+    assert {v.model: v.price_with_coe for v in scraper().run()} == first and web.asked == []
+
+
+def test_an_earlier_copy_that_cannot_be_used_does_not_stand_for_its_page(web):
+    page = LISTING.format
+    scraper = _listing_site(web, {1: [_car(1, 100000)], 2: [_car(2, 100000)], 3: [_car(3, 100000)]})
+    yesterday = scraper(DAY - timedelta(days=1))
+    yesterday._write_cache(page(page=2), PAGE)                      # a page kept without its list
+    yesterday._write_cache(page(page=3), '<script>self.__next_f.push([1,"defaultSearchList \\q"])</script>')   # damaged
+    web.browser = {page(page=2): 429}
+    with pytest.raises(SourceBlocked):                              # pages 2 and 3 have no copy that counts: no full list
+        scraper().run()
+
+
+def test_a_page_that_fails_on_a_day_the_site_lets_us_finish_comes_from_its_own_copies_only(web):
+    page = LISTING.format
+    scraper = _listing_site(web, {1: [_car(1, 101000)], 2: [_car(2, 101000)], 3: [_car(3, 101000)]})
+    yesterday = scraper(DAY - timedelta(days=1))
+    yesterday._write_cache(page(page=2), _listing([_car(2, 100000)], 3))
+    yesterday._write_cache(page(page=3), _listing([_car(3, 100000), _car(9, 100000)], 3))   # M9 has left the listing since
+    web.browser = {page(page=2): 403}                               # one page refused; the site does not stop the run
+    cars = {v.model: v.price_with_coe for v in scraper().run()}
+    assert cars == {"M1": 101000, "M2": 100000, "M3": 101000}       # page 2 from yesterday, and M9 is not brought back
+
+
+def test_the_full_listing_is_read_before_the_ev_model_pages():
+    """38 listing pages carry every model on sale; an EV model page carries one. On a day the site cuts short, the
+    pages it allows go to the listing."""
+    import pipeline as pl
+
+    for section in ("new", "all"):
+        steps = pl.SECTION_STEPS[section]
+        assert steps.index("new_cars") < steps.index("new_ev") < steps.index("view360")

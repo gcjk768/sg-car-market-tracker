@@ -27,7 +27,7 @@ The website is the tracker's only output. The `car-site` nginx container serves 
 * **Costs**: the cost of ownership comparison for any car on the site.
 * **Guide**: the rules behind the numbers (loan limits, ARF and PARF, EV incentives).
 
-The full new car list comes from Sgcarmart's listing pages (`scrapers/new_cars.py`, about 38 pages at the site's 30 second crawl delay, once a day). Body types come from `new_ev.body_type_overrides` in `config.yaml`. LTA news comes from `news_watch.py`, which reads LTA's RSS feed a few times a day and keeps the releases that match `news.keywords`.
+The full new car list comes from Sgcarmart's listing pages (`scrapers/new_cars.py`, about 38 pages at the site's 30 second crawl delay, once a day). On a morning the site stops the run early, the list is finished from the pages read on earlier days (`new_cars.carry_days`), and the page names the oldest day. Body types come from `new_ev.body_type_overrides` in `config.yaml`. LTA news comes from `news_watch.py`, which reads LTA's RSS feed a few times a day and keeps the releases that match `news.keywords`.
 
 ## Why this exists
 

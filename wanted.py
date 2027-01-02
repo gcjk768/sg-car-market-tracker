@@ -3,7 +3,7 @@ to data/site/wanted/<slug>.html, which the car-site container serves at /live/wa
 the lowest current list price as a schema.org offer, so a price watcher reads it like a shop page: the watch
 hunter's `price_watch` list does, and sends the Telegram card. The tracker itself still sends nothing.
 
-A car that is not on the new car lists, or a list last read more than MAX_AGE_DAYS ago, gets a page with no price.
+A car that is not on the new car lists, or whose row was last read more than MAX_AGE_DAYS ago, gets a page with no price.
 A watcher then keeps its last figure and stays quiet, so an old price is never reported as today's. For a car that
 is not sold here yet, the first price that appears is how its arrival is noticed.
 
@@ -28,7 +28,7 @@ def slug(name: str) -> str:
 
 
 def find(data: dict[str, Any], words: list[str]) -> tuple[list[dict[str, Any]], str | None]:
-    """(cars whose name has every word as a whole word, cheapest first; the day their list was read)."""
+    """(cars whose name has every word as a whole word, cheapest first; the day the oldest of them was read)."""
     # ponytail: the site data hides an EV from new_cars once it is on the EV list, whatever that list's age. If the EV
     # list alone goes unread for more than MAX_AGE_DAYS, an EV on it has no row here and its page shows no price until
     # the EV list is read again (the site's strip names the stale list). Upgrade path: hand this the new car rows
@@ -38,13 +38,17 @@ def find(data: dict[str, Any], words: list[str]) -> tuple[list[dict[str, Any]], 
     on = None
     for key, dated in LISTS:
         day = (data.get("list_dates") or {}).get(dated)
-        if not day or (today - date.fromisoformat(day)).days > MAX_AGE_DAYS:
+        if not day:
             continue
-        hit = [r for r in data.get(key) or [] if r.get("price")
-               and all(re.search(rf"\b{re.escape(str(w))}\b", r.get("name") or "", re.I) for w in words)]
-        if hit:
-            rows += hit
-            on = max(on or day, day)
+        for r in data.get(key) or []:
+            # A new car row says the day its page was read (read_on): on a day the site cut short, part of the list
+            # comes from earlier days, and such a row is judged by its own day, not by the list's.
+            read = r.get("read_on") or day
+            if not r.get("price") or (today - date.fromisoformat(read)).days > MAX_AGE_DAYS:
+                continue
+            if all(re.search(rf"\b{re.escape(str(w))}\b", r.get("name") or "", re.I) for w in words):
+                rows.append(r)
+                on = min(on or read, read)
     return sorted(rows, key=lambda r: r["price"]), on
 
 

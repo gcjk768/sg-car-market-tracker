@@ -106,6 +106,15 @@ def test_build_has_every_car_with_costs_and_flags(cfg, tmp_path, offline):
     assert data["guide"]["rule_of_thumb"].startswith("When Cat A is above $90,000")
 
 
+def test_every_build_asks_for_ltas_bidding_schedule(cfg, tmp_path, offline, monkeypatch):
+    """Only the COE step loaded it. A rebuild by hand (`python website.py`) or a run of one section never passed that
+    step and showed the first and third Monday rule's dates: 4 to 6 January 2027 for an exercise LTA holds on 11 to 13."""
+    asked = []
+    monkeypatch.setattr("scrapers.coe.ensure_schedule", lambda cfg, ua, today: asked.append(today))
+    site.build(cfg, _db(tmp_path), TODAY, "ua")
+    assert asked == [TODAY]
+
+
 def test_write_is_atomic_and_publish_never_raises(cfg, tmp_path, offline, monkeypatch):
     out = tmp_path / "site" / "data.json"
     site.write({"a": 1, "when": datetime(2026, 10, 16)}, out)
@@ -159,6 +168,23 @@ def test_the_page_is_told_which_lists_the_last_run_missed_and_the_day_each_is_fr
                              {"list": "New EV prices", "on": "2026-10-16", "blocked": True},
                              {"list": "Sgcarmart used cars", "on": "2026-10-16", "blocked": True}]
     assert data["stats"]["new_ev_variants"] == clean["stats"]["new_ev_variants"] > 0   # the last full list is still shown
+
+
+def test_the_page_says_when_part_of_the_new_car_list_was_read_on_an_earlier_day(cfg, tmp_path, offline):
+    """A day Sgcarmart cuts short: the list is finished from pages read on earlier days, and the page says so."""
+    db = _db(tmp_path)
+    later = date(2026, 10, 20)
+
+    def car(model, mid, read_at):
+        return NewCarVariant(make="Toyota", model=model, variant="1.6", fuel="petrol", price_with_coe=150000, power_kw=90,
+                             engine_cc=1600, model_id=mid, listing_url=f"https://x/{mid}", source="t", scraped_at=read_at)
+
+    db.upsert_new_cars([car("Corolla Altis", 1, datetime(2026, 10, 20, 8, 5)), car("Camry", 2, datetime(2026, 10, 18))], later)
+    db.set_state("last_run_health", json.dumps({"date": later.isoformat(), "unavailable": {}, "blocked": {}}))
+    data = site.build(cfg, db, later, "ua")
+    assert data["list_dates"]["new_cars"] == "2026-10-20"
+    assert data["stale"] == [{"list": "Part of the new car list", "on": "2026-10-18", "blocked": False}]
+    assert {c["model"]: c["read_on"] for c in data["new_cars"]} == {"Corolla Altis": "2026-10-20", "Camry": "2026-10-18"}
 
 
 def test_car_image_comes_from_the_model_id_in_the_price_list_link(cfg):

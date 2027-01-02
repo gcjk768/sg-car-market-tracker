@@ -27,8 +27,9 @@ general:
   # in the browser fails that page only; this many in a row, or this many in one day, block the host for the day.
   # To lift a block by hand, remove the host's blocked_on line from source_state.json.
   # Volume: no more pages a day than the plain client read before the block (219 to 259 a day from 8 to 11 Dec
-  # 2026). The price lists are read first and are never cut (at most 197 pages under their own caps); a used
-  # car's own page and the 360 viewer checks use what is left of max_pages_per_day and wait for tomorrow after it.
+  # 2026). The price lists are read first, the full new car listing before the EV model pages, and are never cut
+  # (at most 197 pages under their own caps); a used car's own page and the 360 viewer checks use what is left of
+  # max_pages_per_day and wait for tomorrow after it.
   browser_fallback:
     plain_recheck_days: 7
     max_403_in_a_row: 2
@@ -92,10 +93,12 @@ self_heal:
 # data/site/wanted/<slug>.html (served at /live/wanted/<slug>.html) with the lowest current list price as a
 # schema.org offer, so a price watcher reads it like a shop page: the watch hunter's price_watch list sends the
 # Telegram card, this app sends nothing. match: every word must be in the car's name on the new car lists, as a
-# whole word. A car that is not sold here yet has a page with no price; its first price is the news that it has
+# whole word. A car no price list carries yet has a page with no price; its first price is the news that it has
 # arrived. After an edit: python wanted.py (wanted.py).
 wanted:
-  - name: Denza Z9 GT       # not on Denza Singapore's site or Sgcarmart on 2027-01-01
+  # Launched in Singapore on 2026-12-28 and sold as a pre-order on denza.sg, which shows a deposit and no list
+  # price. Sgcarmart had a news article and no price page for it on 2027-01-02.
+  - name: Denza Z9 GT
     match: [denza, z9, gt]   # "gt" keeps the Z9 saloon, another car, off this page
 
 # Website (site/index.html served by the car-site nginx container on port 8786), the tracker's only output.
@@ -849,6 +852,11 @@ official:
 new_cars:
   enabled: true
   max_pages: 45
+  # On a day Sgcarmart stops the run before the last listing page, the list is put together from the newest copy
+  # of each page the day cache holds from this many days back, the stalest page asked first, so the whole list
+  # turns over in a few mornings. Each row keeps the day it was read. Not more than resilience.cache_keep_days:
+  # older copies are already deleted. 0 goes back to all or nothing.
+  carry_days: 7
   # Truck, bus and van makes on Sgcarmart's list. Goods models of car makes are caught by name (used.filters.exclude_models
   # plus van, truck, lorry, bus, pick-up, cargo, chassis, tipper, prime mover, tractor, coach).
   exclude_makes: [Joylong, KYC, Hino, Isuzu, Foton, Forland, FAW Truck, Chenglong, Higer, CRRC, Yutong, Zhongtong Bus, King Long,

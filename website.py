@@ -28,6 +28,7 @@ from db import Database
 from filters import brand_rank, reject_reason, shortlist
 from scrapers.used_common import is_commercial_model
 from models import CoeResult, Drivetrain, NewCarVariant, NewEvVariant, UsedListing
+from scrapers import coe as coe_source
 from scrapers.coe import next_tender_date
 from scrapers.motorbikes import scrape_motorbikes, shortlist as shortlist_bikes
 from scrapers.new_ev import BODY_TYPES, best_selling_by_body_type, make_matches, model_prices, top_best_seller
@@ -274,6 +275,8 @@ def new_car_cards(variants: list[NewCarVariant], ev_list: list[NewEvVariant], cf
             "price_next": [v.price_with_coe + x for x in d] if d else None,
             "power_kw": v.power_kw, "engine_cc": v.engine_cc, "economy": v.fuel_economy, "transmission": v.transmission,
             "price_change": v.price_change, "price_change_on": v.price_change_on, "url": v.listing_url,
+            # the day this row's listing page was read: earlier than the list's day on a day the site cut short
+            "read_on": v.scraped_at.date().isoformat(),
             "image": car_image(v.listing_url, cfg),
             # A dealer special edition sits only in a paid spotlight slot, so it has no rank of its own; it
             # takes its model's ("WR-V Vin's Auto Edition" is a WR-V).
@@ -503,6 +506,13 @@ def freshness(db: Database, price_lists: dict[str, Optional[date]]) -> dict[str,
             label, on = LIST_LABELS.get(key, key), dates.get(key)
         entry = stale.setdefault(label, {"list": label, "on": on, "blocked": False})
         entry["blocked"] = entry["blocked"] or key in blocked
+    # A new car list finished from pages read on earlier days (a day the site cut short, scrapers/new_cars.py): the
+    # list's day is the run's, so the page also names the day its oldest rows are from.
+    if dates.get("new_cars"):
+        oldest = db.conn.execute("SELECT MIN(substr(scraped_at, 1, 10)) AS d FROM new_car_prices WHERE scraped_on = ?",
+                                 (dates["new_cars"],)).fetchone()["d"]
+        if oldest and oldest < dates["new_cars"]:
+            stale["Part of the new car list"] = {"list": "Part of the new car list", "on": oldest, "blocked": False}
     return {"checked_on": health.get("date"), "unavailable": unavailable, "list_dates": dates, "stale": list(stale.values())}
 
 
@@ -520,6 +530,10 @@ def build(cfg: dict[str, Any], db: Database, today: date, user_agent: str, force
     fuel = db.latest_fuel_price()
     petrol_price = fuel.ron95_per_litre if fuel else None
 
+    # LTA's own bidding dates, whoever builds the site. Only the COE step loaded them, so a rebuild by hand and a run
+    # of one section showed the first and third Monday rule's dates instead. One attempt a process; a failure there
+    # keeps the rule's dates.
+    coe_source.ensure_schedule(cfg, user_agent, today)
     coe = coe_block(db, cfg, today, int(site_cfg.get("coe_history_tenders", 12)))
     forecasts = {r["cat"]: r["forecast"] for r in coe.get("rows", []) if r.get("forecast")}
 

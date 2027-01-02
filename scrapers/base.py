@@ -15,7 +15,7 @@ import time
 import urllib.robotparser
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, ClassVar, Optional
 from urllib.parse import urlsplit
@@ -139,10 +139,25 @@ class BaseScraper(ABC):
 
     # Cache
 
-    def _cache_path(self, url: str, suffix: str = ".html") -> Path:
+    def _cache_path(self, url: str, suffix: str = ".html", day: date | None = None) -> Path:
+        """Where a page is kept for the run's day, or for another `day` of the cache."""
         digest = hashlib.sha1(url.encode("utf-8")).hexdigest()[:20]
         host = urlsplit(url).netloc.replace(":", "_")
-        return self.cache_root / host / f"{digest}{suffix}"
+        root = self.cache_root if day is None else self.cache_root.parent / day.isoformat()
+        return root / host / f"{digest}{suffix}"
+
+    def earlier_copies(self, url: str, days: int) -> list[tuple[date, Path]]:
+        """Copies of a page the day cache still holds from the `days` days before this run, newest first. For a list
+        a site cuts short day after day: the pages read on earlier days still count (scrapers/new_cars.py). Paths,
+        not text: a listing page is 700 KB and a week of them is read one at a time. `days` cannot usefully exceed
+        resilience.cache_keep_days, after which the scheduler removes a day's folder."""
+        found = []
+        for n in range(1, days + 1):
+            day = self.run_date - timedelta(days=n)
+            path = self._cache_path(url, day=day)
+            if path.exists():
+                found.append((day, path))
+        return found
 
     def _read_cache(self, url: str) -> Optional[str]:
         if self.force:

@@ -33,6 +33,13 @@ def test_no_price_when_the_list_is_old_or_the_car_is_not_on_it():
     assert offer(wanted.page(z9gt, saloon)) is None                                   # the Z9 saloon is another car
 
 
+def test_a_row_the_listing_carried_over_is_judged_by_the_day_it_was_read():
+    row = {"name": "DENZA D9 Electric Elite 103.36 kWh", "price": 304888, "url": SGCM}
+    recent = wanted.page(D9, {**DATA, "new_cars": [{**row, "read_on": "2026-12-28"}]})   # five days before the run
+    assert offer(recent)["price"] == 304888 and "read 2026-12-28" in recent               # and the page says which day
+    assert offer(wanted.page(D9, {**DATA, "new_cars": [{**row, "read_on": "2026-12-20"}]})) is None   # 13 days: no price
+
+
 def test_a_scraped_name_cannot_close_the_script_block_and_only_an_https_link_is_used():
     rows = [{"name": "DENZA D9 </script><script>alert(1)</script>", "price": 300000, "url": "javascript:alert(1)"}]
     page = wanted.page(D9, {**DATA, "new_cars": rows})
